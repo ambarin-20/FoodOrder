@@ -1,0 +1,31 @@
+# Sensitive logs & OTP outputs
+sms_log.txt
+*.log
+
+# Test / debug files
+zz_test.php
+test_*.php
+
+# Backup & archive files
+*.bak
+*.old
+*.orig
+*.tmp
+*.zip
+FoodOrderBak/
+
+# Local secrets / environment configs
+.env
+.env.*
+config.local.php
+secrets.php
+
+# Real database dumps thakle niche-er '#' soriye din
+# *.sql
+
+# Editor & OS files
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store
