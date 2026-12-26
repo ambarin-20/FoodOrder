@@ -41,9 +41,24 @@ switch ($act) {
 }
 cart_save($cart);
 
-$d    = cart_details($pdo);
-$line = 0;
+$d = cart_details($pdo);
+$line = 0; $lineOrig = 0; $lineSavings = 0;
 foreach ($d['items'] as $it) {
-    if ($it['id'] === $id) $line = $it['line'];
+    if ((int)$it['id'] === $id) {
+        $line        = $it['line'];
+        $lineOrig    = $it['line_orig'];
+        $lineSavings = $it['line_savings'];
+    }
 }
-echo json_encode(['ok' => true, 'count' => $d['count'], 'total' => $d['total'], 'line' => $line, 'qty' => $cart[$id] ?? 0]);
+
+echo json_encode([
+    'ok'            => true,
+    'count'         => $d['count'],
+    'subtotal_orig' => $d['subtotal_orig'],
+    'savings'       => $d['savings'],
+    'total'         => $d['total'],
+    'line'          => $line,
+    'line_orig'     => $lineOrig,
+    'line_savings'  => $lineSavings,
+    'qty'           => $cart[$id] ?? 0,
+]);

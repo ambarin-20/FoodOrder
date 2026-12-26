@@ -1,103 +1,175 @@
-# FoodOrder — Online Food Ordering Website
+# FoodOrder — Online Food Ordering & Delivery Dashboard
 
-FoodOrder is a PHP and MySQL web application for browsing a restaurant menu, searching and filtering dishes, saving favourites, managing a shopping cart, registering with OTP verification, and running store operations through a dark/light admin dashboard.
+**FoodOrder** is a web application built with PHP and MySQL that lets customers browse a restaurant menu, filter dishes, save favourites, place orders with live delivery time estimates, and track every order in real time. Store owners manage orders, dishes, discounts, messages, and customers from a separate dark/light admin dashboard.
 
-> **Project status: in active development.** Menu browsing, advanced filtering, mobile-responsive cards, favourites, cart discount calculation, OTP signup flow, and the redesigned admin suite (dashboard, bulk order dispatch, CSV export, foods/discounts CRUD, messages, and customers) are implemented. The base `schema.sql` file is not included yet, and checkout session/discount parity should be verified before production use.
+![PHP](https://img.shields.io/badge/PHP-8%2B-777BB4?logo=php&logoColor=white)
+![MySQL](https://img.shields.io/badge/Database-MySQL%20%2F%20MariaDB-4479A1?logo=mysql&logoColor=white)
+![XAMPP](https://img.shields.io/badge/Local_Setup-XAMPP-FB7A24?logo=xampp&logoColor=white)
+![Coverage](https://img.shields.io/badge/Delivery-Dhaka%20%7C%20Savar%20%7C%20Narayanganj-ff6a00)
 
-## Features
+> **Project Status:** Active development. Storefront browsing, advanced filtering, favourites, cart discounts, OTP signup, Dhaka/Savar/Narayanganj checkout with live ETA, live order tracking, and the redesigned admin suite are working locally. A single combined `schema.sql` setup file and live online payment keys are planned next (see [Planned Improvements](#planned-improvements)).
 
-### Customer Side
-- **Home Page (`index.php`):** Hero search bar, category cards with food thumbnails, featured popular picks, and quick ordering overview.
-- **Interactive Menu & Filtering (`foods.php`):**
-  - Sticky search bar with rotating dish placeholders and clear button.
-  - Quick-filter chips (`Filter`, `Sort by`, `Filter by`, `Rating`, `Price range`, `Categories`) that jump directly to the matching section.
-  - **Responsive split-pane filter sheet** (centered modal on desktop, slide-up bottom sheet on mobile) with a left navigation rail and ScrollSpy right pane.
-  - Sort by Recommended, Popularity *(auto-enabled when `order_items` is present)*, Highest Rated *(optional column)*, Price: Low to High, and Price: High to Low.
-  - Filter by Discounts *(optional column)*, Items with Photos only, Rating (`Above 4.5` / `Above 4`), Price Range (`Under ৳150`, `৳150 – ৳300`, `৳301 – ৳500`, `Above ৳500`), and multi-select Categories with circular thumbnails.
-  - Live `Show X items` button inside the filter sheet and removable active filter tags above the menu.
-- **Saved Favourites (`favorites.php`, `favorite_api.php`):** Heart toggle on every food card with live navbar counter badge (`Saved`) and instant removal on the favourites page *(auto-enabled when the `favorites` table exists)*.
-- **Ratings & Discount Badges (`site_lib.php`):** Food cards display discount percentage badges, strike-through original prices, and average customer ratings with review counts *(auto-detected from `food_reviews` and `foods.rating` / `foods.discount_percent`)*.
-- **Mobile-Responsive Food Cards & Navigation (`site_lib.php`):** 2-column compact grid on small screens, stacked quantity controls, role-aware `Admin Panel` pill for logged-in admins, and a logout confirmation modal.
-- **Shopping Cart (`cart.php`, `cart_api.php`):** Add items, update quantities, and remove dishes dynamically via Fetch API (no full page reload). `cart_details()` computes original subtotals, discount savings, and final totals.
-- **Accounts & OTP Verification (`register.php`, `login.php`, `verify.php`, `otp_lib.php`):** Registration with email and phone OTP verification flow, plus automatic redirect to `admin/index.php` for admin accounts on login. SMTP credentials in the committed version use placeholders, and SMS test-log file writing is commented out.
-- **Checkout & Orders (`checkout.php`, `my_orders.php`, `order_success.php`):** Order form with validation, Cash on Delivery flow, SSLCommerz sandbox scaffolding, and customer order history.
-- **Contact Page (`contact.php`):** Saves customer messages to the `contact_messages` table.
+---
 
-### Admin Panel (`admin/`)
-A floating-shell dashboard inspired by a modern dispatch console, built with PHP, CSS variables, and Vanilla JS (no Node/build step required):
-- **Navigation Dock & Theme Switcher (`admin/admin_lib.php`):** Left vertical icon dock with active indicator and tooltips, top workspace bar, persistent **Dark / Light mode toggle** (`localStorage`), notification dots for active orders and messages, logout confirmation modal, and CSRF token protection on all POST actions.
-- **Overview Dashboard (`admin/index.php`):** KPI strip (Paid Revenue, Active Orders, Active Dishes, Customer Reviews), clickable order pipeline status chips, and recent orders table with quick status tabs and live search.
-- **Orders & Bulk Dispatch (`admin/orders.php`):**
-  - Search by order ID/code (`FO-00001`), customer name, phone, email, address, or delivery area.
-  - Segmented status filter tabs with live counts (`All`, `Active`, `Pending`, `Confirmed`, `Preparing`, `Ready`, `On the way`, `Delivered`, `Cancelled`).
-  - Client-side sortable columns (`Order ID`, `Customer`, `Location/ETA`, `Total`, `Payment`, `Status`).
-  - Multi-row checkbox selection bar for **bulk status updates** and **formula-safe CSV export**.
-- **Single Order Management (`admin/order.php`):**
-  - 5-step progress tracker (`Confirmed` → `Preparing` → `Ready` → `Out for Delivery` → `Delivered`) with one-click **Move to next stage** button.
-  - Full status dropdown (`Pending`, `Confirmed`, `Preparing`, `Ready`, `Out for Delivery`, `Delivered`, `Cancelled`) with stage timestamps when timestamp columns exist.
-  - Automatically marks **Cash on Delivery** orders as `Paid` when set to `Delivered` (and reverts payment status if rolled back or cancelled).
-- **Foods & Discounts Manager (`admin/foods.php`):** Add and edit dishes, upload photos (`JPG`/`PNG`/`WEBP`, max 5 MB), assign categories, set real `discount_percent` (`0–90%`) and base ratings, filter by active/discounted/hidden, and toggle menu visibility.
-- **Customer Messages (`admin/messages.php`):** Inbox for `contact_messages` submissions with `mailto:` reply links and delete action.
-- **Customers (`admin/customers.php`):** Registered user directory with role tabs (`All`, `Customers`, `Admins`), search, verification badges, order count, and lifetime spend.
+## At a Glance
+
+| For Customers | For Store Admins |
+|---|---|
+| Browse categories, search dishes, and filter by price, rating, or discount | View revenue, active orders, active dishes, and review counts in one dashboard |
+| Save favourite foods and manage a live cart with automatic discount savings | Move orders forward in **one click** with instant Undo and cancel protection |
+| Choose a delivery area (**Dhaka**, **Savar**, or **Narayanganj**) and see estimated arrival time before ordering | Manage menu items, photos, visibility, and percentage discounts |
+| Track orders automatically from kitchen to doorstep without refreshing | Read customer messages, check user accounts, and export orders to Excel-ready CSV |
+
+---
+
+## How an Order Moves
+
+```text
+Pending → Confirmed → Preparing → Ready → Out for Delivery → Delivered
+   ▲                                                              
+   └─────────── Cancelled (can be restored to Pending) ───────────┘
+```
+
+- **Cash on Delivery (COD)** orders automatically switch to **Paid** when marked **Delivered** (and revert cleanly if stepped back or cancelled).
+- Every stage update is reflected automatically on the customer's tracking screen.
+
+---
+
+## Delivery Coverage & Estimated Times
+
+Delivery zones are managed centrally in `track_lib.php` (`Asia/Dhaka` timezone) and shown directly at checkout and inside live tracking:
+
+| Delivery Area | Estimated Arrival (ETA) |
+|---|---|
+| Old Dhaka (Wari / Gandaria) | 25–40 min |
+| Other Dhaka Area | 40–60 min |
+| **Savar** | **60–85 min** |
+| **Narayanganj** | **60–85 min** |
+
+*(Any additional Dhaka neighborhoods listed inside `track_lib.php` load automatically in the checkout dropdown.)*
+
+---
+
+## Key Features
+
+### Customer Storefront
+- **Home Page (`index.php`):** Hero search bar, category cards with food photos, popular picks (prioritizing items with real images), and a quick 3-step ordering overview.
+- **Interactive Menu & Smart Filtering (`foods.php`):**
+  - Sticky search bar with rotating dish suggestions and a quick clear button.
+  - Shortcut chips (`Filter`, `Sort by`, `Filter by`, `Rating`, `Price range`, `Categories`) that jump directly to the matching section.
+  - **Responsive split-pane filter sheet** (centered popup on desktop, slide-up drawer on mobile) with a left navigation rail and ScrollSpy right pane.
+  - Sort by **Recommended**, **Popularity** *(auto-enabled when `order_items` exists)*, **Highest Rated** *(optional column)*, **Price: Low to High**, and **Price: High to Low**.
+  - Filter by **Discounts**, **Items with Photos only**, **Rating** (`Above 4.5` / `Above 4`), **Price Range** (`Under ৳150`, `৳150 – ৳300`, `৳301 – ৳500`, `Above ৳500`), and multi-select **Categories** with circular thumbnails.
+  - Live `Show X items` button inside the filter sheet and removable filter tags above the menu.
+- **Saved Favourites (`favorites.php`, `favorite_api.php`):** Heart icon on every dish card, live `Saved` counter in the navigation bar, and one-click removal *(auto-enabled when the `favorites` table exists)*.
+- **Ratings, Discount Badges & Mobile Layout (`site_lib.php`):** Automatic discount badges, strike-through original prices, average star ratings with review counts *(auto-detected from `food_reviews` and `foods.rating` / `foods.discount_percent`)*, a compact 2-column mobile grid, stacked quantity controls, and a logout confirmation popup.
+- **Live Shopping Cart (`cart.php`, `cart_api.php`):** Add items, change quantities, or remove dishes instantly without reloading the page. Automatically calculates original subtotal, discount savings, and final total.
+- **Smart Checkout (`checkout.php`, `checkout_lib.php`):**
+  - Validates 11-digit Bangladeshi mobile numbers (`01[3-9]XXXXXXXX`), email format, selected area, and full address.
+  - Shows a **live ETA pill** as soon as the customer picks a delivery area (including **Savar** and **Narayanganj**).
+  - Reads the active cart (`$_SESSION['cart_map']` with fallback to legacy `$_SESSION['cart']`) and recalculates real prices and discounts from the database to keep totals accurate.
+  - Generates a unique transaction ID (`FO...`), saves `delivery_area` and `eta_minutes` when those columns exist, clears the cart after ordering, and redirects to the live tracker.
+  - Supports **Cash on Delivery** out of the box, with **SSLCommerz** (online payment) helpers ready in `checkout_lib.php`.
+- **Live Order Tracking & History (`order_success.php`, `my_orders.php`, `order_status_api.php`):** Displays a step-by-step live tracker with search, status tabs, and automatic background updates (every **4 seconds** for active orders, every **15 seconds** otherwise).
+- **Accounts & OTP Verification (`register.php`, `login.php`, `verify.php`, `otp_lib.php`):** Customer registration with email and phone one-time code (OTP) verification, prefilled checkout details, and a contact form (`contact.php`) that saves messages to `contact_messages`. *(Committed SMTP settings use safe placeholders, and SMS test-log writing is commented out.)*
+
+### Admin Suite (`admin/`)
+A clean floating-shell dashboard built without heavy build tools — just PHP, CSS, and JavaScript:
+
+- **Separate Admin Login & Session (`admin/login.php`, `admin/logout.php`, `admin/admin_lib.php`):** Runs on its own isolated session (`FO_ADMIN_SESS`). You can stay logged in as a **customer** in one browser tab and as an **admin** in another tab of the same browser without either one logging the other out.
+- **Navigation Dock & Dark/Light Mode (`admin/admin_lib.php`):** Vertical icon dock with tooltips, notification dots for active orders and messages, a **Dark / Light theme toggle** saved in your browser, logout confirmation popup, and CSRF security tokens on all forms and actions.
+- **1-Click Live Order Updates (`admin/order_status_ajax.php`):** Advance orders step by step (`Confirm` → `Start Preparing` → `Mark Ready` → `Dispatch` → `Mark Delivered`) without reloading the page. Includes instant toast notifications, an **Undo** button, a **Restore** button for cancelled orders, and a cancel confirmation popup.
+- **Overview Dashboard (`admin/index.php`):** Key metrics at a glance (Paid Revenue, Active Orders, Active Dishes, Customer Reviews), clickable pipeline chips, and a recent orders table with live search.
+- **Orders & Bulk Dispatch (`admin/orders.php`):** Search by order code (`FO-00001`), customer name, phone, email, address, or delivery area; filter via live-count status tabs; sort columns (`Order ID`, `Customer`, `Location/ETA`, `Total`, `Payment`, `Status`); select multiple rows for **bulk status updates** or **Excel-safe CSV export**.
+- **Single Order Control (`admin/order.php`):** 5-step visual progress tracker, full status dropdown, automatic stage timestamps (`confirmed_at`, `preparing_at`, `ready_at`, `out_for_delivery_at`, `delivered_at`, `status_updated_at`), and automatic COD `Paid` / `paid_at` handling.
+- **Foods & Discounts Manager (`admin/foods.php`):** Add or edit dishes, upload photos (`JPG`/`PNG`/`WEBP`, max 5 MB), assign categories, set real `discount_percent` (`0–90%`) and ratings, filter by active/discounted/hidden, and toggle menu visibility.
+- **Customer Messages (`admin/messages.php`):** Inbox for contact form submissions with one-click email reply (`mailto:`) and delete options.
+- **Customers Directory (`admin/customers.php`):** Searchable list of registered accounts with role filters (`All`, `Customers`, `Admins`), verification badges, order counts, and lifetime spend.
+
+---
+
+## Recent Updates
+
+- **Separate Admin Session (`FO_ADMIN_SESS`):** Added `admin/login.php` and `admin/logout.php` so admins and customers can stay signed in simultaneously in the same browser.
+- **Expanded Delivery Zones:** Added **Savar (60–85 min)** and **Narayanganj (60–85 min)** to checkout with a live ETA indicator, safely reading `track_lib.php` without reloading shared libraries.
+- **Cart-to-Checkout Fix:** Updated `cart_summary()` in `checkout_lib.php` to read `$_SESSION['cart_map']` (with fallback to `$_SESSION['cart']`), calculate database discount prices accurately, and clear both cart keys when an order is placed.
+
+---
 
 ## Tech Stack
 
-| Layer | Technology |
-|---|---|
-| Frontend | HTML5, CSS3 (`Poppins`, Font Awesome 6.5, CSS custom properties for Dark/Light theme), Vanilla JavaScript (Fetch API) |
-| Backend | PHP (PDO prepared statements; a few legacy pages still use `mysqli`) |
-| Database | MySQL / MariaDB (XAMPP) |
+| Layer | Technology | What It Does |
+|---|---|---|
+| Frontend | HTML5, CSS3 (`Poppins`, Font Awesome 6.5, CSS variables), Vanilla JavaScript | Builds responsive pages, Dark/Light themes, live cart/filters, and instant updates |
+| Backend | PHP 8+ (PDO prepared statements; a few legacy pages still use `mysqli`) | Handles business logic, security, validation, and order processing |
+| Database | MySQL / MariaDB (via XAMPP) | Stores users, dishes, categories, orders, reviews, favourites, and messages |
+| Payments | Cash on Delivery + SSLCommerz helpers (`checkout_lib.php`) | COD works immediately; online gateway hooks are ready for Sandbox/Live keys |
+
+---
 
 ## Project Structure
 
 ```text
 FoodOrder/
-├── index.php             Home page
-├── foods.php             Menu page with split-pane filter sheet
-├── favorites.php         Saved customer favourites page
-├── favorite_api.php      JSON endpoint for toggling favourites
-├── site_lib.php          Shared layout, food cards, discount cart helpers, admin pill & logout modal
-├── cart.php              Shopping cart UI
-├── cart_api.php          JSON endpoint for cart updates
-├── checkout.php          Delivery details and order placement
-├── checkout_lib.php      Checkout helpers and SSLCommerz sandbox config
-├── my_orders.php         Customer order history
-├── order_success.php     Order confirmation page
-├── contact.php           Contact form
-├── register.php          User signup
-├── login.php             User login (redirects admins to admin/index.php)
-├── verify.php            Email & phone OTP verification
-├── otp_lib.php           OTP and SMTP helper (placeholders committed)
-├── logout.php            Session logout
+├── index.php                  # Home page with hero search, categories & popular picks
+├── foods.php                  # Full menu with split-pane filter sheet
+├── favorites.php              # Saved customer favourites page
+├── favorite_api.php           # Background endpoint for saving/removing favourites
+├── cart.php                   # Shopping cart page with savings summary
+├── cart_api.php               # Background endpoint for cart updates
+├── checkout.php               # Delivery form with live location ETA
+├── checkout_lib.php           # Database config, cart totals & SSLCommerz helpers
+├── track_lib.php              # Delivery zones, ETA lookup & tracking helpers
+├── order_success.php          # Order confirmation & live progress tracker
+├── my_orders.php              # Customer order history with auto-refreshing status
+├── order_status_api.php       # Live status polling endpoint (JSON)
+├── site_lib.php               # Shared layout, food cards, cart_map & modals
+├── contact.php                # Customer contact form (Motijheel, Dhaka)
+├── register.php               # Customer registration
+├── login.php                  # Customer login
+├── verify.php                 # Email & phone OTP verification page
+├── otp_lib.php                # Session init, $pdo, escaping & OTP helpers (placeholders)
+├── logout.php                 # Customer logout
 ├── admin/
-│   ├── admin_lib.php     Dark/light dock layout, status updater, auth & CSRF helpers
-│   ├── index.php         Overview dashboard, KPIs & recent orders
-│   ├── orders.php        Orders console, tabs, sorting, bulk update & CSV export
-│   ├── order.php         Single order details, 5-step tracker & dispatch control
-│   ├── foods.php         Menu, pricing, photo upload & discount manager
-│   ├── messages.php      Contact messages inbox
-│   └── customers.php     User accounts, verification & lifetime spend
+│   ├── admin_lib.php          # Isolated FO_ADMIN_SESS, Dark/Light dock, CSRF & order helpers
+│   ├── login.php              # Dedicated admin sign-in page
+│   ├── logout.php             # Admin-only logout (keeps customer tab signed in)
+│   ├── index.php              # Overview dashboard, KPIs & recent orders
+│   ├── orders.php             # Orders table, tabs, sorting, bulk actions & CSV export
+│   ├── order.php              # Single order details & 5-step tracker
+│   ├── order_status_ajax.php  # 1-click AJAX status updater for admin buttons
+│   ├── foods.php              # Menu, photo upload & discount manager
+│   ├── messages.php           # Contact messages inbox
+│   └── customers.php          # User accounts & lifetime spend directory
 ├── includes/
-│   ├── db_connect.php    PDO database connection
-│   ├── header.php        Legacy header include
-│   └── footer.php        Legacy footer include
-├── css/site.css          Main storefront styles
-├── img/                  Logo, backgrounds, category and food images
-├── foods_seed.sql        Optional sample categories and ~50 food items
-└── payment_upgrade.sql   Adds payment columns and unique tran_id index to orders
+│   ├── db_connect.php         # PDO database connection
+│   ├── header.php             # Legacy header include
+│   └── footer.php             # Legacy footer include
+├── css/site.css               # Main storefront stylesheet
+├── img/                       # Logos, banners, category & food photos
+├── foods_seed.sql             # Optional sample categories and ~50 food items
+└── payment_upgrade.sql        # Adds payment columns & unique tran_id index to orders
 ```
 
-## Run Locally (XAMPP)
+---
 
-1. Install [XAMPP](https://www.apachefriends.org/) and start **Apache** and **MySQL**.
-2. Clone or copy this repository into `C:\xampp\htdocs\FoodOrder`:
+## How to Run Locally (Step-by-Step with XAMPP)
+
+1. **Install [XAMPP](https://www.apachefriends.org/)** (local server bundle) and open the **XAMPP Control Panel** to start **Apache** and **MySQL**.
+2. **Download or clone the project** into `C:\xampp\htdocs\FoodOrder`:
    ```bash
    git clone [https://github.com/ambarin-20/FoodOrder.git](https://github.com/ambarin-20/FoodOrder.git)
    ```
-3. In **phpMyAdmin**, create a database named `my_database` (or update `includes/db_connect.php` to match your database name) and create the base tables (`users`, `categories`, `foods`, `orders`, `order_items`, `otp_codes`, `contact_messages`).
-4. Select your database and run `payment_upgrade.sql` in the **SQL** tab if the payment columns are missing from `orders`.
-5. *(Optional)* Run `foods_seed.sql` once to populate additional categories and sample food items. Back up first, as it removes rows in `foods` where `image_name IS NULL`.
-6. *(Optional)* Enable **Rating** and **Discount** fields across `foods.php`, `site_lib.php`, and `admin/foods.php` by running this SQL snippet once in phpMyAdmin:
+3. **Create the database in phpMyAdmin** (`http://localhost/phpmyadmin`):
+   - Create a database named `my_database` *(if you choose a different name, update both `includes/db_connect.php` and `checkout_lib.php`)*.
+   - Create the core tables: `users`, `categories`, `foods`, `orders`, `order_items`, `otp_codes`, and `contact_messages`.
+4. **Add payment columns (if missing):** Select `my_database`, open the **SQL** tab, and run `payment_upgrade.sql`.
+5. **Allow new delivery zones (Savar, Narayanganj, etc.):** If `orders.delivery_area` is currently an `ENUM`, run this once in the **SQL** tab:
+   ```sql
+   ALTER TABLE orders MODIFY delivery_area VARCHAR(100) NULL DEFAULT NULL;
+   ```
+6. *(Optional)* **Add sample menu items:** Run `foods_seed.sql` once to add sample categories and dishes. *(Back up first — it removes rows in `foods` where `image_name IS NULL`.)*
+7. *(Optional)* **Enable Ratings & Discounts columns:** Run this once in phpMyAdmin to enable rating and discount fields across the storefront and admin panel:
    ```sql
    USE my_database;
 
@@ -105,23 +177,27 @@ FoodOrder/
      ADD COLUMN IF NOT EXISTS rating DECIMAL(2,1) NOT NULL DEFAULT 4.4,
      ADD COLUMN IF NOT EXISTS discount_percent TINYINT UNSIGNED NOT NULL DEFAULT 0;
    ```
-   Optional features such as **Favourites** (`favorites` table), **Reviews** (`food_reviews` table), **Order delivery area/ETA** (`delivery_area`, `eta_minutes`), and **Stage timestamps** (`confirmed_at`, `preparing_at`, `ready_at`, `out_for_delivery_at`, `delivered_at`, `status_updated_at`, `paid_at`) are auto-detected and gracefully skipped if the table or column is not present yet.
-7. Open `http://localhost/FoodOrder/` in your browser.
+   > **Note:** Optional tables and columns — `favorites`, `food_reviews`, `orders.delivery_area`, `orders.eta_minutes`, `orders.paid_at`, and stage timestamp columns (`confirmed_at`, `preparing_at`, `ready_at`, `out_for_delivery_at`, `delivered_at`, `status_updated_at`) — are detected automatically and safely skipped if missing.
+8. **Open the website in your browser:**
+   - **Customer Storefront:** `http://localhost/FoodOrder/`
+   - **Admin Dashboard:** `http://localhost/FoodOrder/admin/login.php`
 
-### Admin Access
-Set an existing user's `user_type` column to `admin` in the `users` table, then log in at `http://localhost/FoodOrder/login.php`. You will be redirected automatically to `http://localhost/FoodOrder/admin/index.php`, and an **Admin Panel** button will appear in the storefront navigation bar.
+### Setting Up Admin Access
+1. In phpMyAdmin, open the `users` table and change an existing user's `user_type` column to `admin`.
+2. Sign in at **`http://localhost/FoodOrder/admin/login.php`**.
+3. Because the admin panel uses its own private session (`FO_ADMIN_SESS`), you can browse as a customer in another tab of the same browser without conflicts.
 
-### Local Credentials Safety
-- Keep dummy placeholders in `otp_lib.php` on GitHub. Before adding a real Gmail address and App Password for local testing, protect the file from accidental commits:
-  ```bash
-  git update-index --skip-worktree otp_lib.php
-  ```
+### Keeping Credentials Safe on GitHub
+Keep dummy placeholders inside `otp_lib.php` in your repository. Before putting a real Gmail address and App Password there for local testing, tell Git to ignore your local edits:
+```bash
+git update-index --skip-worktree otp_lib.php
+```
 
-## Known Issues & Planned Improvements
+---
 
-- Verify and unify the cart-to-checkout session key (`site_lib.php` uses `$_SESSION['cart_map']`; ensure `checkout.php` reads the same key and uses `cart_details()` so discounts match cart totals).
-- Add a complete `schema.sql` file covering base tables plus `favorites`, `food_reviews`, and order tracking timestamp columns for one-step database setup.
-- Add category management (add/edit/delete categories) and food deletion directly inside `admin/foods.php`.
-- Unify legacy `mysqli` pages (`login.php`, `payment.php`, `payment-history.php`) onto PDO prepared statements and tighten security before deployment.
-- Clean up unused legacy files and duplicate image assets.
-- Complete live SSLCommerz online payment integration.
+## Troubleshooting
+
+| Issue | Quick Fix |
+|---|---|
+| **Admin page shows "Access denied"** | Click **Login as Admin** on the Access Denied screen or go directly to `http://localhost/FoodOrder/admin/login.php`. |
+| **Checkout sends you back to the Cart page** | Make sure both `site_lib.

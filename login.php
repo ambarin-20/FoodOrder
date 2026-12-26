@@ -7,8 +7,13 @@ if (!$conn) {
     die("Database Connection Failed: " . mysqli_connect_error());
 }
 
-// Already logged in? go home
+// Already logged in? Admin goes to Admin Panel, customer goes home
 if (isset($_SESSION['user_id'])) {
+    if (strtolower(trim((string)($_SESSION['user_type'] ?? ''))) === 'admin') {
+        $target = is_file(__DIR__ . '/admin/index.php') ? 'admin/index.php' : 'admin/orders.php';
+        header("Location: $target");
+        exit;
+    }
     header("Location: index.php");
     exit;
 }
@@ -19,8 +24,8 @@ $email_value = "";
 /* ========== LOGIN SYSTEM ========== */
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
-    $email    = trim($_POST['email'] ?? '');
-    $password = $_POST['password'] ?? '';
+    $email       = trim($_POST['email'] ?? '');
+    $password    = $_POST['password'] ?? '';
     $email_value = $email;
 
     // Prepared statement (safe from SQL injection)
@@ -35,6 +40,12 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         $_SESSION['user_id']   = $user['id'];
         $_SESSION['full_name'] = $user['full_name'];
         $_SESSION['user_type'] = $user['user_type'];
+
+        if (strtolower(trim((string)$user['user_type'])) === 'admin') {
+            $target = is_file(__DIR__ . '/admin/index.php') ? 'admin/index.php' : 'admin/orders.php';
+            header("Location: $target");
+            exit;
+        }
         header("Location: index.php");
         exit;
     } else {

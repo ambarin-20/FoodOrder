@@ -1,6 +1,9 @@
 <?php
 /* admin/admin_lib.php - GeoSales-inspired theme & shared helpers for FoodOrder Admin */
 date_default_timezone_set('Asia/Dhaka');
+if (session_status() === PHP_SESSION_NONE) {
+    session_name('FO_ADMIN_SESS');
+}
 require __DIR__ . '/../otp_lib.php'; // gives session, $pdo and e()
 
 const ORDER_STATUSES = [
@@ -311,7 +314,7 @@ function csrf_check(): void {
 function require_admin(): void {
     global $pdo;
     if (!isset($_SESSION['user_id'])) {
-        header('Location: ../login.php');
+        header('Location: login.php');
         exit;
     }
     $st = $pdo->prepare("SELECT user_type FROM users WHERE id = ? LIMIT 1");
@@ -319,7 +322,13 @@ function require_admin(): void {
     if (strtolower(trim((string)$st->fetchColumn())) !== 'admin') {
         http_response_code(403);
         admin_head('Access denied');
-        echo '<div class="fo-panel" style="text-align:center;padding:48px 24px"><h2 style="margin:0 0 8px">Access denied</h2><p style="color:var(--muted);margin:0 0 20px">This area is only for FoodOrder admins.</p><a class="fo-btn primary" href="../index.php">Go to Storefront</a></div>';
+        echo '<div class="fo-panel" style="text-align:center;padding:48px 24px">'
+           . '<h2 style="margin:0 0 8px">Access denied</h2>'
+           . '<p style="color:var(--muted);margin:0 0 20px">This area is only for FoodOrder admins.</p>'
+           . '<div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">'
+           . '<a class="fo-btn ghost" href="../index.php">Go to Storefront</a>'
+           . '<a class="fo-btn primary" href="logout.php" data-no-confirm="1">Login as Admin</a>'
+           . '</div></div>';
         admin_foot();
         exit;
     }
@@ -1314,7 +1323,7 @@ function admin_head(string $title, string $active = ''): void {
         <i class="fa-solid fa-arrow-up-right-from-square"></i>
         <span class="fo-tip">View Storefront</span>
       </a>
-      <a href="../logout.php" class="fo-dock-btn" data-logout="1" aria-label="Logout">
+      <a href="logout.php" class="fo-dock-btn" data-logout="1" aria-label="Logout">
         <i class="fa-solid fa-right-from-bracket"></i>
         <span class="fo-tip">Logout</span>
       </a>
@@ -1347,7 +1356,7 @@ function admin_head(string $title, string $active = ''): void {
           <i class="fa-solid fa-arrow-up-right-from-square" style="font-size:10px"></i>
         </a>
 
-        <a href="../logout.php" class="fo-chip-btn" data-logout="1" title="<?= e($adminName) ?>">
+        <a href="logout.php" class="fo-chip-btn" data-logout="1" title="<?= e($adminName) ?>">
           <i class="fa-solid fa-right-from-bracket"></i>
           <span>Logout</span>
         </a>
@@ -1402,7 +1411,7 @@ function admin_foot(): void { ?>
     <p style="margin:0;font-size:13px;color:var(--muted);line-height:1.5">Are you sure you want to log out of the FoodOrder Admin Panel?</p>
     <div class="lg-actions">
       <button type="button" class="fo-btn ghost" id="logoutCancel">Cancel</button>
-      <a href="../logout.php" class="fo-btn" id="logoutConfirm" style="background:#dc2626;color:#fff">Yes, Logout</a>
+      <a href="logout.php" class="fo-btn" id="logoutConfirm" style="background:#dc2626;color:#fff">Yes, Logout</a>
     </div>
   </div>
 </div>
@@ -1451,7 +1460,7 @@ function admin_foot(): void { ?>
 
   document.addEventListener('click', function(ev){
     var lnk = ev.target.closest('a[data-logout], a[href$="logout.php"]');
-    if (!lnk || lnk.id === 'logoutConfirm') return;
+    if (!lnk || lnk.id === 'logoutConfirm' || lnk.hasAttribute('data-no-confirm')) return;
     ev.preventDefault();
     if (lgConfirm) lgConfirm.setAttribute('href', lnk.getAttribute('href'));
     openModal(lgModal);

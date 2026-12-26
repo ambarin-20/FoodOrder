@@ -55,28 +55,84 @@ function badge(string $text): string {
 /* ---------- 4) Cart summary (prices come from the DATABASE, not the session) ---------- */
 function cart_summary(PDO $pdo): array {
     $qty = [];
-    foreach (($_SESSION['cart'] ?? []) as $it) {
-        $id = (int)($it['id'] ?? $it['food_id'] ?? 0);
-        if ($id <= 0) continue;
-        $q = max(1, (int)($it['quantity'] ?? 1));
-        $qty[$id] = ($qty[$id] ?? 0) + $q;
+
+    // Primary format used by site_lib.php / cart.php: $_SESSION['cart_map']
+    $cartMap = $_SESSION['cart_map'] ?? [];
+    if (is_array($cartMap) && $cartMap) {
+        foreach ($cartMap as $k => $v) {
+            if (is_array($v)) {
+                $id = (int)($v['id'] ?? $v['food_id'] ?? $k);
+                $q  = (int)($v['quantity'] ?? $v['qty'] ?? 1);
+            } else {
+                $id = (int)$k;
+                $q  = (int)$v;
+            }
+            if ($id <= 0 || $q <= 0) continue;
+            $qty[$id] = ($qty[$id] ?? 0) + $q;
+        }
     }
+
+    // Fallback for legacy format: $_SESSION['cart']
+    if (!$qty && !empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
+        foreach ($_SESSION['cart'] as $k => $it) {
+            if (is_array($it)) {
+                $id = (int)($it['id'] ?? $it['food_id'] ?? $k);
+                $q  = (int)($it['quantity'] ?? $it['qty'] ?? 1);
+            } else {
+                $id = (int)$k;
+                $q  = (int)$it;
+            }
+            if ($id <= 0 || $q <= 0) continue;
+            $qty[$id] = ($qty[$id] ?? 0) + $q;
+        }
+    }
+
     if (!$qty) return ['items' => [], 'total' => 0.0];
 
+    // Check if foods table has a discount percent column
+    $discCol = null;
+    try {
+        $fCols = [];
+        foreach ($pdo->query("SHOW COLUMNS FROM foods")->fetchAll() as $r) {
+            $fCols[strtolower($r['Field'])] = $r['Field'];
+        }
+        foreach (['discount_percent', 'discount', 'discount_pct', 'offer_percent'] as $cand) {
+            if (isset($fCols[$cand])) {
+                $discCol = $fCols[$cand];
+                break;
+            }
+        }
+    } catch (Throwable $ex) {}
+
+    $selectDisc = $discCol ? ", `$discCol` AS _disc" : ", 0 AS _disc";
     $ids = array_keys($qty);
     $in  = implode(',', array_fill(0, count($ids), '?'));
-    $st  = $pdo->prepare("SELECT id, title, price, image_name FROM foods WHERE id IN ($in) AND active='Yes'");
+    $st  = $pdo->prepare("SELECT id, title, price, image_name{$selectDisc} FROM foods WHERE id IN ($in) AND active='Yes'");
     $st->execute($ids);
 
-    $items = []; $total = 0.0;
+    $items = [];
+    $total = 0.0;
     foreach ($st->fetchAll() as $f) {
-        $q = $qty[$f['id']];
-        $line = (float)$f['price'] * $q;
-        $items[] = ['id' => $f['id'], 'title' => $f['title'], 'price' => (float)$f['price'],
-                    'image' => $f['image_name'], 'qty' => $q, 'line' => $line];
+        $id        = (int)$f['id'];
+        $q         = $qty[$id];
+        $origPrice = (float)$f['price'];
+        $disc      = max(0, min(90, (int)($f['_disc'] ?? 0)));
+        $unitPrice = $disc > 0 ? round($origPrice * (100 - $disc) / 100, 2) : round($origPrice, 2);
+        $line      = round($unitPrice * $q, 2);
+
+        $items[] = [
+            'id'         => $id,
+            'title'      => $f['title'],
+            'price'      => $unitPrice,
+            'orig_price' => $origPrice,
+            'discount'   => $disc,
+            'image'      => $f['image_name'],
+            'qty'        => $q,
+            'line'       => $line,
+        ];
         $total += $line;
     }
-    return ['items' => $items, 'total' => $total];
+    return ['items' => $items, 'total' => round($total, 2)];
 }
 
 /* ---------- 5) SSLCommerz API ---------- */
