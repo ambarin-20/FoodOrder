@@ -71,7 +71,7 @@ Delivery zones are managed centrally in `track_lib.php` (`Asia/Dhaka` timezone) 
   - Generates a unique transaction ID (`FO...`), saves `delivery_area` and `eta_minutes` when those columns exist, clears the cart after ordering, and redirects to the live tracker.
   - Supports **Cash on Delivery** out of the box, with **SSLCommerz** (online payment) helpers ready in `checkout_lib.php`.
 - **Live Order Tracking & History (`order_success.php`, `my_orders.php`, `order_status_api.php`):** Displays a step-by-step live tracker with search, status tabs, and automatic background updates (every **4 seconds** for active orders, every **15 seconds** otherwise).
-- **Accounts & OTP Verification (`register.php`, `login.php`, `verify.php`, `otp_lib.php`):** Customer registration with email and phone one-time code (OTP) verification, prefilled checkout details, and a contact form (`contact.php`) that saves messages to `contact_messages`. *(Committed SMTP settings use safe placeholders, and SMS test-log writing is commented out.)*
+- **Accounts & OTP Verification (`register.php`, `login.php`, `verify.php`, `otp_lib.php`):** Customer registration with email and phone one-time code (OTP) verification, prefilled checkout details, and a contact form (`contact.php`) that saves messages to `contact_messages`. *(Secrets are read from `config.local.php`, which is not committed. Test codes appear on screen only in local debug mode.)*
 
 ### Admin Suite (`admin/`)
 A clean floating-shell dashboard built without heavy build tools — just PHP, CSS, and JavaScript:
@@ -101,7 +101,7 @@ A clean floating-shell dashboard built without heavy build tools — just PHP, C
 | Layer | Technology | What It Does |
 |---|---|---|
 | Frontend | HTML5, CSS3 (`Poppins`, Font Awesome 6.5, CSS variables), Vanilla JavaScript | Builds responsive pages, Dark/Light themes, live cart/filters, and instant updates |
-| Backend | PHP 8+ (PDO prepared statements; a few legacy pages still use `mysqli`) | Handles business logic, security, validation, and order processing |
+| Backend | PHP 8+ (PDO prepared statements) | Handles business logic, security, validation, and order processing |
 | Database | MySQL / MariaDB (via XAMPP) | Stores users, dishes, categories, orders, reviews, favourites, and messages |
 | Payments | Cash on Delivery + SSLCommerz helpers (`checkout_lib.php`) | COD works immediately; online gateway hooks are ready for Sandbox/Live keys |
 
@@ -143,8 +143,7 @@ FoodOrder/
 │   └── customers.php          # User accounts & lifetime spend directory
 ├── includes/
 │   ├── db_connect.php         # PDO database connection
-│   ├── header.php             # Legacy header include
-│   └── footer.php             # Legacy footer include
+│   └── bootstrap.php          # Config, security headers, session, CSRF, database, rate limits
 ├── css/site.css               # Main storefront stylesheet
 ├── img/                       # Logos, banners, category & food photos
 ├── foods_seed.sql             # Optional sample categories and ~50 food items
@@ -161,7 +160,7 @@ FoodOrder/
    git clone [https://github.com/ambarin-20/FoodOrder.git](https://github.com/ambarin-20/FoodOrder.git)
    ```
 3. **Create the database in phpMyAdmin** (`http://localhost/phpmyadmin`):
-   - Create a database named `my_database` *(if you choose a different name, update both `includes/db_connect.php` and `checkout_lib.php`)*.
+   - Create a database named `my_database` *(if you choose a different name, set `DB_NAME` in `config.local.php`)*.
    - Create the core tables: `users`, `categories`, `foods`, `orders`, `order_items`, `otp_codes`, and `contact_messages`.
 4. **Add payment columns (if missing):** Select `my_database`, open the **SQL** tab, and run `payment_upgrade.sql`.
 5. **Allow new delivery zones (Savar, Narayanganj, etc.):** If `orders.delivery_area` is currently an `ENUM`, run this once in the **SQL** tab:
@@ -187,11 +186,12 @@ FoodOrder/
 2. Sign in at **`http://localhost/FoodOrder/admin/login.php`**.
 3. Because the admin panel uses its own private session (`FO_ADMIN_SESS`), you can browse as a customer in another tab of the same browser without conflicts.
 
-### Keeping Credentials Safe on GitHub
-Keep dummy placeholders inside `otp_lib.php` in your repository. Before putting a real Gmail address and App Password there for local testing, tell Git to ignore your local edits:
-```bash
-git update-index --skip-worktree otp_lib.php
-```
+### Configuration and Security Setup
+1. Copy `config.local.example.php` to `config.local.php` and fill it in. This file is git-ignored.
+2. On your own computer set `'APP_DEBUG' => true` to see test OTP codes. It must be `false` on a public website.
+3. Run `security_upgrade.sql` once, and create the limited database user described inside it.
+4. A public website needs working Gmail settings (email verification) and HTTPS.
+5. The `.htaccess` files protect Apache/XAMPP. Other servers (nginx, `php -S`) ignore them and need equivalent rules.
 
 ---
 

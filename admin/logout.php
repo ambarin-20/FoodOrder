@@ -1,6 +1,8 @@
 <?php
 require __DIR__ . '/admin_lib.php';
 
+if (cross_site_request()) { header('Location: index.php'); exit; }
+
 $_SESSION = [];
 if (ini_get('session.use_cookies')) {
     $p = session_get_cookie_params();

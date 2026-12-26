@@ -1,0 +1,16 @@
+# Apache / XAMPP hardening
+Options -Indexes
+
+# Hidden files and folders (.git, .env, .gitignore ...)
+RedirectMatch 404 "(?i)/\.(?!well-known/)"
+# Database dumps, docs, logs, backups
+RedirectMatch 404 "(?i)\.(sql|md|log|bak|old|orig|tmp|zip|ini|env|sh|json|yml|yaml)$"
+# Config and code that must only be included by PHP, never opened directly
+RedirectMatch 404 "(?i)/(config\.local(\.example)?\.php|[a-z_]+_lib\.php)$"
+RedirectMatch 404 "(?i)/includes(/|$)"
+
+<IfModule mod_headers.c>
+    Header setifempty X-Content-Type-Options "nosniff"
+    Header setifempty X-Frame-Options "DENY"
+    Header setifempty Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>

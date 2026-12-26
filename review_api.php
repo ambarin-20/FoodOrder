@@ -20,6 +20,7 @@ if (!site_has_table($pdo, 'food_reviews')) {
 }
 
 $uid     = (int)$_SESSION['user_id'];
+rate_limit('review', (string)$uid, 20, 600);
 $orderId = (int)($_POST['order_id'] ?? 0);
 $foodId  = (int)($_POST['food_id'] ?? 0);
 $rating  = (int)($_POST['rating'] ?? 0);

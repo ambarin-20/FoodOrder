@@ -86,7 +86,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $form[$k] = trim($_POST[$k] ?? '');
     }
 
-    if ($form['full_name'] === '') $errors[] = 'Please enter your full name.';
+    if ($form['full_name'] === '' || strlen($form['full_name']) > 100) $errors[] = 'Please enter your full name (up to 100 characters).';
+    if (strlen($form['email']) > 150) $errors[] = 'Email address is too long.';
+    if (strlen($form['address']) > 500) $errors[] = 'Address is too long (500 characters maximum).';
     if (!preg_match('/^01[3-9][0-9]{8}$/', $form['phone'])) $errors[] = 'Enter a valid 11-digit Bangladeshi mobile number (e.g. 01712345678).';
     if (!filter_var($form['email'], FILTER_VALIDATE_EMAIL)) $errors[] = 'Please enter a valid email address.';
     if ($form['delivery_area'] === '' || !isset($areas[$form['delivery_area']])) $errors[] = 'Please select your delivery location.';
@@ -94,6 +96,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($addrLen < 8) $errors[] = 'Please enter your full delivery address.';
 
     if (!$errors) {
+        rate_limit('order', (string)$user_id, 10, 3600);
         $tran_id = 'FO' . date('ymdHis') . random_int(100, 999);
 
         // orders টেবিলের কলাম ও টাইপ চেক
@@ -138,7 +141,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->commit();
         } catch (Throwable $ex) {
             if ($pdo->inTransaction()) $pdo->rollBack();
-            die('Could not save your order: ' . e($ex->getMessage()));
+            error_log((string)$ex);
+            stop_request(500, 'Could not save your order. Please try again.');
         }
 
         unset($_SESSION['cart'], $_SESSION['cart_map']);
@@ -187,6 +191,7 @@ page_head('Checkout'); ?>
 <h1>Checkout</h1>
 
 <form method="POST" class="grid">
+  <?= csrf_field() ?>
   <div class="card">
     <h3><i class="fa-solid fa-truck"></i> Delivery details</h3>
 

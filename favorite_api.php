@@ -20,6 +20,7 @@ if (!site_has_table($pdo, 'favorites')) {
 }
 
 $uid    = (int)$_SESSION['user_id'];
+rate_limit('favorite', (string)$uid, 60, 60);
 $foodId = (int)($_POST['id'] ?? 0);
 
 $chk = $pdo->prepare("SELECT id FROM foods WHERE id = ? AND active = 'Yes' LIMIT 1");

@@ -303,6 +303,7 @@ site_head('Order #' . $id, 'orders'); ?>
       }
       btn.disabled = true;
       var fd = new FormData();
+      fd.append('csrf', csrfToken());
       fd.append('order_id', form.dataset.orderId);
       fd.append('food_id', form.dataset.foodId);
       fd.append('rating', rating);

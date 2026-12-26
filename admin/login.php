@@ -17,13 +17,15 @@ $err = '';
 $identifier = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    csrf_check();
     $identifier = trim((string)($_POST['identifier'] ?? ''));
     $password   = (string)($_POST['password'] ?? '');
 
     if ($identifier === '' || $password === '') {
         $err = 'Please enter both your email/phone and password.';
     } else {
+        $who = client_ip() . '|' . strtolower($identifier);
+        rate_limit('admin-ip', client_ip(), 20, 900);
+        rate_limit('admin-account', $who, 5, 900);
         try {
             $cols = [];
             foreach ($pdo->query("SHOW COLUMNS FROM users")->fetchAll(PDO::FETCH_ASSOC) as $row) {
@@ -54,9 +56,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!$user || $storedHash === '' || !password_verify($password, $storedHash)) {
                     $err = 'Invalid email/phone or password.';
                 } elseif (strtolower(trim((string)($user['user_type'] ?? ''))) !== 'admin') {
-                    $err = 'This account does not have admin access.';
+                    $err = 'Invalid email/phone or password.';
                 } else {
                     session_regenerate_id(true);
+                    unset($_SESSION['csrf']);
+                    rate_clear('admin-account', $who);
+                    $_SESSION['last_seen'] = time();
                     $_SESSION['user_id']   = (int)$user['id'];
                     $_SESSION['full_name'] = (string)($user['full_name'] ?? 'Admin');
                     header('Location: index.php');

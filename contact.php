@@ -15,7 +15,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['send'])) {
         $error = 'Please fill in all fields before sending.';
     } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
         $error = 'Please enter a valid email address.';
+    } elseif (strlen($name) > 100 || strlen($email) > 150 || strlen($subject) > 150 || strlen($message) > 2000) {
+        $error = 'One of the fields is too long.';
     } else {
+        rate_limit('contact', client_ip(), 5, 3600);
         $st = $pdo->prepare("INSERT INTO contact_messages (name, email, subject, message) VALUES (?, ?, ?, ?)");
         if ($st->execute([$name, $email, $subject, $message])) {
             $success = 'Thanks! Your message has been sent. We will reply shortly.';
@@ -50,6 +53,7 @@ site_head('Contact Us', 'contact');
     <?php if ($error !== ''): ?><div class="alert err"><?= e($error) ?></div><?php endif; ?>
 
     <form method="POST" novalidate>
+      <?= csrf_field() ?>
       <div class="c-two">
         <div>
           <label for="cName">Your Name</label>

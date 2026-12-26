@@ -12,6 +12,7 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 $userId = (int)$_SESSION['user_id'];
+rate_limit('order-status', (string)$userId, 200, 60);
 session_write_close(); // release session lock so other tabs stay fast
 
 function api_oh_code(int $id): string {

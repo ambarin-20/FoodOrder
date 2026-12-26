@@ -1,10 +1,6 @@
 <?php
-if (session_status() === PHP_SESSION_NONE) session_start();
 require_once __DIR__ . '/includes/db_connect.php';
 
-function e($s) {
-    return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
-}
 function tk($n) {
     return '&#2547; ' . number_format((float)$n, 2);
 }
@@ -240,6 +236,7 @@ function site_head($title = 'Food Order', $active = '') {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="fo-csrf" content="<?= e(csrf_token()) ?>">
   <title><?= e($title) ?> &middot; FoodOrder</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -416,6 +413,7 @@ function site_foot() { ?>
   </div>
 </div>
 <script>
+function csrfToken(){var m=document.querySelector('meta[name="fo-csrf"]');return m?m.content:'';}
 function money(n){return '\u09F3 ' + Number(n || 0).toFixed(2);}
 function setBadge(n){var b=document.getElementById('cartBadge');if(b)b.textContent=n;}
 function setFavBadge(n){var b=document.getElementById('favBadge');if(b)b.textContent=n>0?String(n):'';}
@@ -425,7 +423,7 @@ function toast(msg,err){
   clearTimeout(window.__tt);window.__tt=setTimeout(function(){t.className='';},2400);
 }
 function cartCall(data){
-  var fd=new FormData();Object.keys(data).forEach(function(k){fd.append(k,data[k]);});
+  var fd=new FormData();fd.append('csrf',csrfToken());Object.keys(data).forEach(function(k){fd.append(k,data[k]);});
   return fetch('cart_api.php',{method:'POST',body:fd}).then(function(r){return r.json();});
 }
 (function(){
@@ -440,6 +438,7 @@ function cartCall(data){
     ev.stopPropagation();
     fb.disabled = true;
     var fd = new FormData();
+    fd.append('csrf', csrfToken());
     fd.append('id', fb.dataset.id);
     fetch('favorite_api.php', {method:'POST', body:fd})
       .then(function(r){return r.json();})

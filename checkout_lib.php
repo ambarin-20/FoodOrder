@@ -4,27 +4,17 @@
    Used by: checkout.php, ssl_success.php, ssl_fail.php, ssl_cancel.php,
             order_success.php, my_orders.php
    ===================================================================== */
-if (session_status() === PHP_SESSION_NONE) session_start();
+require_once __DIR__ . '/includes/bootstrap.php';
 
-/* ---------- 1) SSLCommerz SANDBOX settings ----------
-   Register free at https://developer.sslcommerz.com/registration/
-   You will get Store ID + Store Password by email. Paste them below.   */
-define('SSL_STORE_ID',   '');
-define('SSL_STORE_PASS', '');
-define('SSL_SANDBOX',    true);   // true = test mode, false = live
+/* ---------- 1) SSLCommerz settings (keys live in config.local.php) ---------- */
+define('SSL_STORE_ID',   (string)cfg('SSL_STORE_ID', ''));
+define('SSL_STORE_PASS', (string)cfg('SSL_STORE_PASS', ''));
+define('SSL_SANDBOX',    cfg_bool('SSL_SANDBOX', true));   // true = test mode, false = live
 
 /* ---------- 2) Database ---------- */
-try {
-    $pdo = new PDO("mysql:host=localhost;dbname=my_database;charset=utf8mb4", 'root', '', [
-        PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-    ]);
-} catch (PDOException $e) {
-    die("Database connection failed: " . $e->getMessage());
-}
+$pdo = db();
 
 /* ---------- 3) Small helpers ---------- */
-function e($s): string { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
 function money($n): string { return '&#2547; ' . number_format((float)$n, 2); }
 
 function base_url(): string {
@@ -156,11 +146,6 @@ function ssl_request(string $url, ?array $post = null): array {
         curl_setopt($ch, CURLOPT_POST, true);
         curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($post));
     }
-    if (SSL_SANDBOX) {
-        // Local XAMPP often has no CA bundle -> skip certificate check in TEST mode only.
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
-    }
     $body = curl_exec($ch);
     $err  = curl_error($ch);
     curl_close($ch);
@@ -287,25 +272,3 @@ function page_foot(): void { ?>
 </body>
 </html>
 <?php }
-
-/** Shared screen for failed / cancelled payment. Marks the order and stops. */
-function payment_problem_page(PDO $pdo, string $newStatus, string $title, string $msg): void {
-    $tran_id = $_POST['tran_id'] ?? $_GET['tran_id'] ?? '';
-    if ($tran_id !== '') {
-        $st = $pdo->prepare("UPDATE orders SET payment_status = ? WHERE tran_id = ? AND payment_status = 'Unpaid'");
-        $st->execute([$newStatus, $tran_id]);
-    }
-    page_head($title); ?>
-    <div class="card center" style="max-width:560px;margin:40px auto">
-        <div class="big-icon bad"><i class="fa-solid <?= $newStatus === 'Cancelled' ? 'fa-circle-xmark' : 'fa-triangle-exclamation' ?>"></i></div>
-        <h2 style="margin:0 0 8px"><?= e($title) ?></h2>
-        <p style="color:#666"><?= e($msg) ?></p>
-        <p style="color:#888;font-size:14px">Your cart is still saved, so you can try again or choose Cash on Delivery.</p>
-        <div class="actions">
-            <a class="btn" href="cart.php">Back to Cart</a>
-            <a class="btn ghost" href="my_orders.php">My Orders</a>
-        </div>
-    </div>
-    <?php page_foot();
-    exit;
-}

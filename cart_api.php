@@ -8,6 +8,8 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit;
 }
 
+rate_limit('cart', client_ip(), 240, 60);
+
 $act  = $_POST['action'] ?? '';
 $id   = (int)($_POST['id'] ?? 0);
 $qty  = (int)($_POST['qty'] ?? 1);

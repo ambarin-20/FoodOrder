@@ -6,6 +6,16 @@ if (session_status() === PHP_SESSION_NONE) {
 }
 require __DIR__ . '/../otp_lib.php'; // gives session, $pdo and e()
 
+// admin sessions end after 30 minutes without activity
+if (!empty($_SESSION['user_id'])) {
+    if (time() - (int)($_SESSION['last_seen'] ?? time()) > 1800) {
+        $_SESSION = [];
+        session_regenerate_id(true);
+    } else {
+        $_SESSION['last_seen'] = time();
+    }
+}
+
 const ORDER_STATUSES = [
     'Pending',
     'Confirmed',
@@ -292,21 +302,6 @@ function status_badge(string $s): string {
             return '<span class="fo-pill st-warn"><i class="fa-regular fa-clock"></i><span>Unpaid</span></span>';
         default:
             return '<span class="fo-pill st-gray">' . e($s) . '</span>';
-    }
-}
-
-/* ---------- CSRF protection ---------- */
-function csrf_token(): string {
-    if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(16));
-    return $_SESSION['csrf'];
-}
-function csrf_field(): string {
-    return '<input type="hidden" name="csrf" value="' . e(csrf_token()) . '">';
-}
-function csrf_check(): void {
-    if (!hash_equals($_SESSION['csrf'] ?? '', $_POST['csrf'] ?? '')) {
-        http_response_code(400);
-        die('Invalid request. Please go back, refresh the page and try again.');
     }
 }
 

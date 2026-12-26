@@ -1,11 +1,5 @@
 <?php
-session_start();
-
-/* ========== DB CONNECTION ========== */
-$conn = mysqli_connect("localhost", "root", "", "my_database");
-if (!$conn) {
-    die("Database Connection Failed: " . mysqli_connect_error());
-}
+require 'otp_lib.php';
 
 // Already logged in? Admin goes to Admin Panel, customer goes home
 if (isset($_SESSION['user_id'])) {
@@ -28,20 +22,46 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     $password    = $_POST['password'] ?? '';
     $email_value = $email;
 
-    // Prepared statement (safe from SQL injection)
-    $stmt = mysqli_prepare($conn, "SELECT id, full_name, password, user_type FROM users WHERE email = ? LIMIT 1");
-    mysqli_stmt_bind_param($stmt, "s", $email);
-    mysqli_stmt_execute($stmt);
-    $result = mysqli_stmt_get_result($stmt);
-    $user   = mysqli_fetch_assoc($result);
+    // Rate limits: per visitor, and per visitor+email
+    $who = client_ip() . '|' . strtolower($email);
+    rate_limit('login-ip', client_ip(), 30, 900);
+    rate_limit('login-account', $who, 5, 900);
 
-    if ($user && password_verify($password, $user['password'])) {
+    $stmt = $pdo->prepare("SELECT id, full_name, email, phone, password, user_type, email_verified, phone_verified FROM users WHERE email = ? LIMIT 1");
+    $stmt->execute([$email]);
+    $user = $stmt->fetch();
+
+    // always run one password check, so response time does not reveal which emails exist
+    $hash = $user ? (string)$user['password'] : '$2y$10$usesomesillystringfore7hnbRJHxXVLeakoG8K30oukPsA.ztMG';
+    if (password_verify($password, $hash) && $user) {
+        rate_clear('login-account', $who);
+        if (password_needs_rehash($hash, PASSWORD_DEFAULT)) {
+            $hash = password_hash($password, PASSWORD_DEFAULT);
+            $pdo->prepare("UPDATE users SET password = ? WHERE id = ?")->execute([$hash, $user['id']]);
+        }
         session_regenerate_id(true);
+        unset($_SESSION['csrf']);
+
+        $isAdmin = strtolower(trim((string)$user['user_type'])) === 'admin';
+
+        // customers must finish verification before they are logged in
+        if (!$isAdmin && !is_verified($user)) {
+            start_verification((int)$user['id'], $hash);
+            foreach (['email', 'phone'] as $ch) {
+                if ($user[$ch . '_verified'] || ($ch === 'phone' && !phone_required())) continue;
+                if (resend_wait($pdo, (int)$user['id'], $ch) === 0 && rate_allow('otp-send', (string)$user['id'], 6, 3600)) {
+                    remember_demo($ch, issue_otp($pdo, (int)$user['id'], $ch, $user[$ch]));
+                }
+            }
+            header('Location: verify.php');
+            exit;
+        }
+
         $_SESSION['user_id']   = $user['id'];
         $_SESSION['full_name'] = $user['full_name'];
         $_SESSION['user_type'] = $user['user_type'];
 
-        if (strtolower(trim((string)$user['user_type'])) === 'admin') {
+        if ($isAdmin) {
             $target = is_file(__DIR__ . '/admin/index.php') ? 'admin/index.php' : 'admin/orders.php';
             header("Location: $target");
             exit;
@@ -181,6 +201,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         <?php endif; ?>
 
         <form method="POST" autocomplete="on">
+            <?= csrf_field() ?>
             <div class="field">
                 <i class="fa-solid fa-envelope icon"></i>
                 <input type="email" name="email" placeholder="Email address"
