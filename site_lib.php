@@ -139,6 +139,30 @@ function site_head($title = 'Food Order', $active = '') {
     .alert.err{background:#fdeceb;color:#a6261d;border:1px solid #f5c2be}
     .cart-link-pill{display:inline-flex;align-items:center;gap:6px;background:var(--o);color:#fff!important;padding:7px 14px;border-radius:999px;font-weight:600;font-size:13px}
     @media(max-width:820px){.contact-grid,.c-two{grid-template-columns:1fr}}
+
+    /* Responsive food cards fix (index.php + foods.php) */
+    .food{min-width:0}
+    .food .add{
+      display:inline-flex;align-items:center;justify-content:center;gap:6px;
+      white-space:nowrap;height:auto;min-height:37px;padding:8px 12px
+    }
+    .food .qty{flex-shrink:0}
+    @media(max-width:480px){
+      .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+      .food .body{padding:10px 10px 12px;gap:5px}
+      .food .tag{font-size:10px;padding:2px 8px}
+      .food .body h3{font-size:14px;line-height:1.3;margin:0}
+      .food .desc{display:none}
+      .food .row{padding-top:4px;gap:8px}
+      .food .price{font-size:15px}
+      .act-mini{flex-direction:column;align-items:stretch;gap:7px}
+      .act-mini .qty{width:100%;justify-content:space-between}
+      .act-mini .qty button{flex:1;height:32px;min-width:0}
+      .act-mini .add{flex:none;width:100%;min-height:36px;font-size:13px}
+      .food .pic .fo-card-disc,.food .pic .fo-card-rate{top:7px;font-size:10px;padding:4px 7px}
+      .food .pic .fo-card-disc{left:7px}
+      .food .pic .fo-card-rate{right:7px}
+    }
   </style>
 </head>
 <body>
