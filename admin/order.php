@@ -33,25 +33,21 @@ $it = $pdo->prepare("
 $it->execute([$id]);
 $items = $it->fetchAll();
 
-$status = (string)($order['status'] ?? 'Confirmed');
-$nextMap = [
-    'Pending'          => 'Confirmed',
-    'Confirmed'        => 'Preparing',
-    'Preparing'        => 'Ready',
-    'Ready'            => 'Out for Delivery',
-    'Out for Delivery' => 'Delivered',
-];
-$nextStatus = $nextMap[$status] ?? null;
+$status = trim((string)($order['status'] ?? 'Pending'));
+if ($status === '') $status = 'Pending';
+
+$nextMeta   = admin_order_next_meta($status);
+$prevStatus = admin_order_prev_status($status);
 
 $steps = [
-    'Confirmed'        => ['Confirmed', 'fa-circle-check'],
-    'Preparing'        => ['Preparing', 'fa-fire-burner'],
-    'Ready'            => ['Ready', 'fa-bag-shopping'],
+    'Confirmed'        => ['Confirmed',        'fa-circle-check'],
+    'Preparing'        => ['Preparing',        'fa-fire-burner'],
+    'Ready'            => ['Ready',            'fa-bag-shopping'],
     'Out for Delivery' => ['Out for Delivery', 'fa-motorcycle'],
-    'Delivered'        => ['Delivered', 'fa-house-circle-check'],
+    'Delivered'        => ['Delivered',        'fa-house-circle-check'],
 ];
 $stepKeys = array_keys($steps);
-$curIdx   = ($status === 'Cancelled') ? -1 : (($status === 'Pending' || $status === '') ? 0 : (int)array_search($status, $stepKeys, true));
+$curIdx   = ($status === 'Cancelled' || $status === 'Pending') ? -1 : (int)array_search($status, $stepKeys, true);
 
 $tsHistory = [
     'Confirmed'        => $order['confirmed_at'] ?? null,
@@ -79,15 +75,27 @@ admin_head('Order ' . admin_order_code($id), 'orders'); ?>
     <p class="fo-sub">Placed on <?= e(!empty($order['created_at']) ? date('d M Y, g:i A', strtotime($order['created_at'])) : '') ?></p>
   </div>
 
-  <?php if ($nextStatus): ?>
-    <form method="POST" style="margin:0">
-      <?= csrf_field() ?>
-      <input type="hidden" name="status" value="<?= e($nextStatus) ?>">
-      <button type="submit" class="fo-btn primary">
-        <i class="fa-solid fa-forward-step"></i> Move to: <?= e($nextStatus) ?>
-      </button>
-    </form>
-  <?php endif; ?>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <?php if ($prevStatus): ?>
+      <form method="POST" style="margin:0">
+        <?= csrf_field() ?>
+        <input type="hidden" name="status" value="<?= e($prevStatus) ?>">
+        <button type="submit" class="fo-btn ghost sm">
+          <i class="fa-solid fa-rotate-left"></i> Back to <?= e($prevStatus) ?>
+        </button>
+      </form>
+    <?php endif; ?>
+
+    <?php if ($nextMeta): ?>
+      <form method="POST" style="margin:0">
+        <?= csrf_field() ?>
+        <input type="hidden" name="status" value="<?= e($nextMeta['next']) ?>">
+        <button type="submit" class="fo-btn primary">
+          <i class="fa-solid <?= e($nextMeta['icon']) ?>"></i> <?= e($nextMeta['label']) ?>
+        </button>
+      </form>
+    <?php endif; ?>
+  </div>
 </div>
 
 <!-- 5-Step Progress Strip -->
@@ -95,8 +103,8 @@ admin_head('Order ' . admin_order_code($id), 'orders'); ?>
 <div class="fo-panel fo-panel-pad" style="margin-top:18px">
   <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px;text-align:center">
     <?php $i = 0; foreach ($steps as $k => [$lbl, $ic]):
-      $done = $i < $curIdx;
-      $curr = $i === $curIdx;
+      $done = ($status === 'Delivered') ? true : ($i < $curIdx);
+      $curr = ($status !== 'Delivered') && ($i === $curIdx);
       $col  = $done ? 'var(--green-tx)' : ($curr ? 'var(--accent)' : 'var(--muted)');
       $bg   = $done ? 'var(--green-bg)' : ($curr ? 'var(--accent-soft)' : 'var(--surface-2)');
       $bd   = $done ? 'var(--green-bd)' : ($curr ? 'var(--accent-border)' : 'var(--border)');

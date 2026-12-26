@@ -68,7 +68,116 @@ function admin_order_code(int $id): string {
     return 'FO-' . str_pad((string)$id, 5, '0', STR_PAD_LEFT);
 }
 
-/* ---------- Shared order status updater (used by order.php & bulk action) ---------- */
+/* ---------- 1-Click Order Flow Helpers ---------- */
+function admin_order_next_meta(string $status): ?array {
+    switch (trim($status)) {
+        case '':
+        case 'Pending':
+            return ['next' => 'Confirmed',        'label' => 'Confirm',         'icon' => 'fa-check',              'cls' => 'qb-confirm'];
+        case 'Confirmed':
+            return ['next' => 'Preparing',        'label' => 'Start Preparing', 'icon' => 'fa-fire-burner',        'cls' => 'qb-prepare'];
+        case 'Preparing':
+            return ['next' => 'Ready',            'label' => 'Mark Ready',      'icon' => 'fa-bag-shopping',       'cls' => 'qb-ready'];
+        case 'Ready':
+            return ['next' => 'Out for Delivery', 'label' => 'Dispatch',        'icon' => 'fa-motorcycle',         'cls' => 'qb-dispatch'];
+        case 'Out for Delivery':
+            return ['next' => 'Delivered',        'label' => 'Mark Delivered',  'icon' => 'fa-house-circle-check', 'cls' => 'qb-deliver'];
+        default:
+            return null;
+    }
+}
+
+function admin_order_prev_status(string $status): ?string {
+    switch (trim($status)) {
+        case 'Confirmed':        return 'Pending';
+        case 'Preparing':        return 'Confirmed';
+        case 'Ready':            return 'Preparing';
+        case 'Out for Delivery': return 'Ready';
+        case 'Delivered':        return 'Out for Delivery';
+        case 'Cancelled':        return 'Pending';
+        default:                 return null;
+    }
+}
+
+function admin_order_action_buttons(int $id, string $status): string {
+    $s    = trim($status);
+    if ($s === '') $s = 'Pending';
+    $code = e(admin_order_code($id));
+    $next = admin_order_next_meta($s);
+    $prev = admin_order_prev_status($s);
+
+    $html = '<div class="fo-act-group">';
+
+    if ($next) {
+        $html .= '<button type="button" class="fo-qbtn ' . e($next['cls']) . '"'
+               . ' data-flow-next="' . e($next['next']) . '"'
+               . ' data-order-id="' . $id . '"'
+               . ' data-order-code="' . $code . '"'
+               . ' title="Move to ' . e($next['next']) . '">'
+               . '<i class="fa-solid ' . e($next['icon']) . '"></i>'
+               . '<span>' . e($next['label']) . '</span></button>';
+    } elseif ($s === 'Delivered') {
+        $html .= '<span class="fo-done-chip"><i class="fa-solid fa-check-double"></i> Done</span>';
+    } elseif ($s === 'Cancelled') {
+        $html .= '<button type="button" class="fo-qbtn qb-restore"'
+               . ' data-flow-next="Pending"'
+               . ' data-order-id="' . $id . '"'
+               . ' data-order-code="' . $code . '"'
+               . ' title="Restore to Pending">'
+               . '<i class="fa-solid fa-rotate-left"></i><span>Restore</span></button>';
+    }
+
+    if ($prev && $s !== 'Cancelled') {
+        $html .= '<button type="button" class="fo-ic-btn"'
+               . ' data-flow-prev="' . e($prev) . '"'
+               . ' data-order-id="' . $id . '"'
+               . ' data-order-code="' . $code . '"'
+               . ' title="Step back to ' . e($prev) . '"'
+               . ' aria-label="Step back to ' . e($prev) . '">'
+               . '<i class="fa-solid fa-rotate-left"></i></button>';
+    }
+
+    if ($s !== 'Delivered' && $s !== 'Cancelled') {
+        $html .= '<button type="button" class="fo-ic-btn cancel"'
+               . ' data-flow-cancel="1"'
+               . ' data-order-id="' . $id . '"'
+               . ' data-order-code="' . $code . '"'
+               . ' title="Cancel order"'
+               . ' aria-label="Cancel order">'
+               . '<i class="fa-solid fa-xmark"></i></button>';
+    }
+
+    $html .= '<a class="fo-ic-btn" href="order.php?id=' . $id . '" title="Order details" aria-label="Order details">'
+           . '<i class="fa-solid fa-arrow-up-right-from-square"></i></a>';
+
+    $html .= '</div>';
+    return $html;
+}
+
+function admin_order_counts(PDO $pdo): array {
+    $raw = [];
+    try {
+        $raw = $pdo->query("SELECT COALESCE(NULLIF(status,''),'Pending') AS st, COUNT(*) FROM orders GROUP BY st")->fetchAll(PDO::FETCH_KEY_PAIR);
+    } catch (Throwable $ex) {}
+
+    $map = [];
+    $all = 0;
+    foreach (ORDER_STATUSES as $st) {
+        $c = (int)($raw[$st] ?? 0);
+        $map[$st] = $c;
+        $all += $c;
+    }
+    $active = max(0, $all - $map['Delivered'] - $map['Cancelled']);
+    return [
+        'all'       => $all,
+        'active'    => $active,
+        'delivered' => $map['Delivered'],
+        'cancelled' => $map['Cancelled'],
+        'statuses'  => $map,
+    ];
+}
+
+/* ---------- Shared order status updater (used by AJAX, order.php & bulk action) ---------- */
 function admin_update_order_status(PDO $pdo, int $id, string $new): bool {
     if (!in_array($new, ORDER_STATUSES, true)) return false;
 
@@ -76,10 +185,14 @@ function admin_update_order_status(PDO $pdo, int $id, string $new): bool {
     $st->execute([$id]);
     $order = $st->fetch();
     if (!$order) return false;
-    if (($order['status'] ?? '') === $new) return false;
+
+    $oldStatus = trim((string)($order['status'] ?? 'Pending'));
+    if ($oldStatus === '') $oldStatus = 'Pending';
+    if ($oldStatus === $new) return false;
 
     $pdo->prepare("UPDATE orders SET status = ? WHERE id = ?")->execute([$new, $id]);
 
+    $seq = ['Pending', 'Confirmed', 'Preparing', 'Ready', 'Out for Delivery', 'Delivered'];
     $tsMap = [
         'Confirmed'        => 'confirmed_at',
         'Preparing'        => 'preparing_at',
@@ -87,13 +200,37 @@ function admin_update_order_status(PDO $pdo, int $id, string $new): bool {
         'Out for Delivery' => 'out_for_delivery_at',
         'Delivered'        => 'delivered_at',
     ];
+
+    $oldIdx = array_search($oldStatus, $seq, true);
+    $newIdx = array_search($new, $seq, true);
+
     $tsCol = $tsMap[$new] ?? null;
     if ($tsCol && admin_has_col($pdo, 'orders', $tsCol)) {
         $pdo->prepare("UPDATE orders SET `$tsCol` = NOW() WHERE id = ?")->execute([$id]);
     }
-    if (($order['status'] ?? '') === 'Delivered' && $new !== 'Delivered' && admin_has_col($pdo, 'orders', 'delivered_at')) {
+
+    // Moving backward clears timestamps for future stages so customer timeline stays clean
+    if ($oldIdx !== false && $newIdx !== false && $newIdx < $oldIdx) {
+        foreach ($seq as $idx => $stName) {
+            if ($idx > $newIdx && isset($tsMap[$stName])) {
+                $col = $tsMap[$stName];
+                if (admin_has_col($pdo, 'orders', $col)) {
+                    $pdo->prepare("UPDATE orders SET `$col` = NULL WHERE id = ?")->execute([$id]);
+                }
+            }
+        }
+    } elseif ($oldStatus === 'Delivered' && $new !== 'Delivered' && admin_has_col($pdo, 'orders', 'delivered_at')) {
         $pdo->prepare("UPDATE orders SET delivered_at = NULL WHERE id = ?")->execute([$id]);
     }
+
+    if ($oldStatus === 'Cancelled' && $new === 'Pending') {
+        foreach ($tsMap as $col) {
+            if (admin_has_col($pdo, 'orders', $col)) {
+                $pdo->prepare("UPDATE orders SET `$col` = NULL WHERE id = ?")->execute([$id]);
+            }
+        }
+    }
+
     if (admin_has_col($pdo, 'orders', 'status_updated_at')) {
         $pdo->prepare("UPDATE orders SET status_updated_at = NOW() WHERE id = ?")->execute([$id]);
     }
@@ -112,13 +249,13 @@ function admin_update_order_status(PDO $pdo, int $id, string $new): bool {
                 }
             } elseif ($new === 'Cancelled' && $ps === 'Unpaid') {
                 $pdo->prepare("UPDATE orders SET payment_status = 'Cancelled' WHERE id = ?")->execute([$id]);
-            } elseif (($order['status'] ?? '') === 'Delivered') {
+            } elseif ($oldStatus === 'Delivered') {
                 if ($hasPaidAt) {
                     $pdo->prepare("UPDATE orders SET payment_status = 'Unpaid', paid_at = NULL WHERE id = ?")->execute([$id]);
                 } else {
                     $pdo->prepare("UPDATE orders SET payment_status = 'Unpaid' WHERE id = ?")->execute([$id]);
                 }
-            } elseif (($order['status'] ?? '') === 'Cancelled' && $ps === 'Cancelled') {
+            } elseif ($oldStatus === 'Cancelled' && $ps === 'Cancelled') {
                 $pdo->prepare("UPDATE orders SET payment_status = 'Unpaid' WHERE id = ?")->execute([$id]);
             }
         }
@@ -129,6 +266,7 @@ function admin_update_order_status(PDO $pdo, int $id, string $new): bool {
 /* ---------- GeoSales-style status pills ---------- */
 function status_badge(string $s): string {
     switch ($s) {
+        case '':
         case 'Pending':
             return '<span class="fo-pill st-pending"><svg class="spin-dot" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.8" stroke-dasharray="2.2 2.2"/></svg><span>Pending</span></span>';
         case 'Confirmed':
@@ -194,7 +332,7 @@ function admin_head(string $title, string $active = ''): void {
     $activeOrdersCount = 0;
     $msgCount = 0;
     try {
-        $activeOrdersCount = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE COALESCE(status,'Pending') NOT IN ('Delivered','Cancelled')")->fetchColumn();
+        $activeOrdersCount = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE COALESCE(NULLIF(status,''),'Pending') NOT IN ('Delivered','Cancelled')")->fetchColumn();
     } catch (Throwable $ex) {}
     try {
         if (admin_has_table($pdo, 'contact_messages')) {
@@ -217,6 +355,7 @@ function admin_head(string $title, string $active = ''): void {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="fo-csrf" content="<?= e(csrf_token()) ?>">
 <title><?= e($title) ?> &middot; FoodOrder Admin</title>
 <script>
 (function(){
@@ -423,6 +562,7 @@ function admin_head(string $title, string $active = ''): void {
     background: #ff9f1c;
     box-shadow: 0 0 0 2px var(--dock);
   }
+  .fo-dock-dot[hidden] { display: none; }
   .fo-dock-bottom {
     margin-top: auto;
     padding-top: 16px;
@@ -656,7 +796,7 @@ function admin_head(string $title, string $active = ''): void {
   }
   .fo-kpi small { font-size: 12px; color: var(--muted); }
 
-  /* Controls toolbar (segmented tabs + search) */
+  /* Controls toolbar */
   .fo-controls {
     margin-top: 20px;
     display: flex;
@@ -738,7 +878,7 @@ function admin_head(string $title, string $active = ''): void {
     box-shadow: 0 0 0 3px var(--accent-soft);
   }
 
-  /* Bulk selection bar (GeoSales style) */
+  /* Bulk selection bar */
   .fo-bulk {
     margin-top: 14px;
     display: none;
@@ -812,12 +952,21 @@ function admin_head(string $title, string $active = ''): void {
     vertical-align: middle;
   }
   table.fo-table tbody tr:last-child td { border-bottom: 0; }
-  table.fo-table tbody tr { transition: background-color .14s; }
+  table.fo-table tbody tr { transition: background-color .16s, opacity .25s; }
   table.fo-table tbody tr:hover { background: var(--surface-hover); }
   table.fo-table tbody tr.sel {
     background: var(--row-sel-bg);
     box-shadow: inset 3px 0 0 var(--accent);
   }
+  table.fo-table tbody tr.fo-row-moved { opacity: 0.62; }
+  table.fo-table tbody tr.fo-row-flash {
+    animation: foRowFlash 1.25s ease-out;
+  }
+  @keyframes foRowFlash {
+    0%   { background-color: rgba(255, 106, 0, 0.22); }
+    100% { background-color: transparent; }
+  }
+
   .fo-table-foot {
     padding: 12px 16px;
     border-top: 1px solid var(--border);
@@ -827,7 +976,128 @@ function admin_head(string $title, string $active = ''): void {
   }
   .fo-dot-sep { width: 4px; height: 4px; border-radius: 50%; background: var(--muted); display: inline-block; margin: 0 7px; opacity: .55; vertical-align: middle; }
 
-  /* Custom GeoSales-style checkbox */
+  /* 1-Click Quick Flow Buttons */
+  .fo-act-group {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .fo-qbtn {
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: transform .13s, filter .13s, box-shadow .13s, opacity .13s;
+    white-space: nowrap;
+  }
+  .fo-qbtn:hover { transform: translateY(-1px); filter: brightness(1.06); }
+  .fo-qbtn:active { transform: scale(.97); }
+  .fo-qbtn.busy { opacity: .65; pointer-events: none; }
+
+  .qb-confirm {
+    background: linear-gradient(135deg, #ff7a18, #ff3d00);
+    color: #fff;
+    box-shadow: 0 4px 12px var(--accent-glow);
+  }
+  .qb-prepare {
+    background: var(--blue-bg);
+    color: var(--blue-tx);
+    border-color: var(--blue-bd);
+  }
+  .qb-ready {
+    background: var(--purp-bg);
+    color: var(--purp-tx);
+    border-color: var(--purp-bd);
+  }
+  .qb-dispatch {
+    background: var(--ora-bg);
+    color: var(--ora-tx);
+    border-color: var(--ora-bd);
+  }
+  .qb-deliver {
+    background: var(--green-bg);
+    color: var(--green-tx);
+    border-color: var(--green-bd);
+  }
+  .qb-restore {
+    background: var(--teal-bg);
+    color: var(--teal-tx);
+    border-color: var(--teal-bd);
+  }
+
+  .fo-done-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 0 8px;
+    font-size: 12px; font-weight: 600;
+    color: var(--green-tx);
+  }
+
+  .fo-ic-btn {
+    width: 30px; height: 30px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--muted);
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: .14s;
+    flex-shrink: 0;
+  }
+  .fo-ic-btn:hover { color: var(--text); border-color: var(--border-strong); background: var(--surface-hover); }
+  .fo-ic-btn.cancel:hover { color: var(--rose-tx); border-color: var(--rose-bd); background: var(--rose-bg); }
+  .fo-ic-btn.busy { opacity: .6; pointer-events: none; }
+
+  /* Floating Toast with Undo */
+  .fo-toast {
+    position: fixed;
+    right: 22px;
+    bottom: 22px;
+    z-index: 2200;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 11px 15px;
+    border-radius: 13px;
+    background: #171411;
+    color: #f5f2ee;
+    border: 1px solid rgba(255, 122, 24, 0.35);
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+    font-size: 13px;
+    font-weight: 500;
+    opacity: 0;
+    transform: translateY(14px);
+    pointer-events: none;
+    transition: opacity .18s, transform .18s;
+    max-width: min(92vw, 420px);
+  }
+  .fo-toast.show { opacity: 1; transform: translateY(0); pointer-events: auto; }
+  .fo-toast.err { border-color: var(--rose-bd); background: #261216; color: #fecdd3; }
+  .fo-toast-ic { color: #4ade80; font-size: 14px; flex-shrink: 0; }
+  .fo-toast.err .fo-toast-ic { color: #fb7185; }
+  .fo-toast-undo {
+    border: 1px solid rgba(255, 138, 60, 0.5);
+    background: rgba(255, 106, 0, 0.16);
+    color: #ffb076;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px;
+    white-space: nowrap;
+  }
+  .fo-toast-undo:hover { background: var(--accent); color: #fff; border-color: transparent; }
+
+  /* Custom checkbox */
   .fo-cb {
     appearance: none; -webkit-appearance: none;
     width: 17px; height: 17px; margin: 0;
@@ -953,7 +1223,7 @@ function admin_head(string $title, string $active = ''): void {
   .fo-kv div:last-child { border-bottom: 0; }
   .fo-kv b { min-width: 128px; color: var(--muted); font-weight: 500; flex-shrink: 0; }
 
-  /* Generic & Logout Modals */
+  /* Modals */
   body.fo-lock { overflow: hidden; }
   .fo-modal-bg {
     position: fixed; inset: 0; z-index: 1500;
@@ -1012,7 +1282,7 @@ function admin_head(string $title, string $active = ''): void {
   }
 </style>
 </head>
-<body>
+<body data-page="<?= e($active) ?>">
 <div class="fo-shell">
   <!-- Left Navigation Dock -->
   <aside class="fo-dock" aria-label="Admin Navigation Dock">
@@ -1025,7 +1295,11 @@ function admin_head(string $title, string $active = ''): void {
       <?php foreach ($dock as $item): $isOn = ($active === $item['id']); ?>
         <a href="<?= e($item['href']) ?>" class="fo-dock-btn <?= $isOn ? 'on' : '' ?>" aria-label="<?= e($item['label']) ?>">
           <i class="fa-solid <?= e($item['icon']) ?>"></i>
-          <?php if ($item['dot'] && !$isOn): ?><span class="fo-dock-dot"></span><?php endif; ?>
+          <?php if ($item['id'] === 'orders'): ?>
+            <span class="fo-dock-dot" data-dock-dot="orders" <?= ($item['dot'] && !$isOn) ? '' : 'hidden' ?>></span>
+          <?php elseif ($item['dot'] && !$isOn): ?>
+            <span class="fo-dock-dot"></span>
+          <?php endif; ?>
           <span class="fo-tip"><?= e($item['label']) ?></span>
         </a>
       <?php endforeach; ?>
@@ -1098,6 +1372,28 @@ function admin_foot(): void { ?>
   </main>
 </div>
 
+<!-- Floating Toast for Instant Status Updates & Undo -->
+<div class="fo-toast" id="foToast" role="status" aria-live="polite">
+  <i class="fa-solid fa-circle-check fo-toast-ic" id="foToastIc"></i>
+  <span id="foToastMsg"></span>
+  <button type="button" class="fo-toast-undo" id="foToastUndo" hidden>
+    <i class="fa-solid fa-rotate-left"></i> Undo
+  </button>
+</div>
+
+<!-- Cancel Order Confirmation Modal -->
+<div class="fo-modal-bg" id="cancelOrderModal" style="z-index:2050" aria-hidden="true">
+  <div class="fo-modal sm" role="dialog" aria-modal="true" aria-labelledby="cancelOrderTitle">
+    <div class="lg-icon"><i class="fa-solid fa-ban"></i></div>
+    <h3 id="cancelOrderTitle" style="margin:0 0 6px;font-size:18px">Cancel Order?</h3>
+    <p id="cancelOrderText" style="margin:0;font-size:13px;color:var(--muted);line-height:1.5">This will mark the order as cancelled on the customer tracker.</p>
+    <div class="lg-actions">
+      <button type="button" class="fo-btn ghost" id="cancelOrderNo">Keep Order</button>
+      <button type="button" class="fo-btn" id="cancelOrderYes" style="background:#dc2626;color:#fff">Yes, Cancel</button>
+    </div>
+  </div>
+</div>
+
 <!-- Logout Confirmation Modal -->
 <div class="fo-modal-bg" id="logoutModal" style="z-index:2000" aria-hidden="true">
   <div class="fo-modal sm" role="dialog" aria-modal="true" aria-labelledby="logoutTitle">
@@ -1140,34 +1436,243 @@ function admin_foot(): void { ?>
   var lgCancel  = document.getElementById('logoutCancel');
   var lgConfirm = document.getElementById('logoutConfirm');
 
-  function closeLogout(){
-    if(!lgModal) return;
-    lgModal.classList.remove('open');
-    lgModal.setAttribute('aria-hidden', 'true');
+  function closeModal(m){
+    if (!m) return;
+    m.classList.remove('open');
+    m.setAttribute('aria-hidden', 'true');
     document.body.classList.remove('fo-lock');
   }
+  function openModal(m){
+    if (!m) return;
+    m.classList.add('open');
+    m.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('fo-lock');
+  }
+
   document.addEventListener('click', function(ev){
     var lnk = ev.target.closest('a[data-logout], a[href$="logout.php"]');
-    if(!lnk || lnk.id === 'logoutConfirm') return;
+    if (!lnk || lnk.id === 'logoutConfirm') return;
     ev.preventDefault();
-    if(lgConfirm) lgConfirm.setAttribute('href', lnk.getAttribute('href'));
-    if(lgModal){
-      lgModal.classList.add('open');
-      lgModal.setAttribute('aria-hidden', 'false');
-      document.body.classList.add('fo-lock');
+    if (lgConfirm) lgConfirm.setAttribute('href', lnk.getAttribute('href'));
+    openModal(lgModal);
+  });
+  if (lgCancel) lgCancel.addEventListener('click', function(){ closeModal(lgModal); });
+  if (lgModal) lgModal.addEventListener('click', function(ev){ if (ev.target === lgModal) closeModal(lgModal); });
+
+  // Global Escape handler
+  document.addEventListener('keydown', function(ev){
+    if (ev.key !== 'Escape') return;
+    [].slice.call(document.querySelectorAll('.fo-modal-bg.open')).forEach(closeModal);
+  });
+
+  /* ---------- Global 1-Click Order Status Flow (AJAX + Toast + Undo) ---------- */
+  var csrfMeta    = document.querySelector('meta[name="fo-csrf"]');
+  var csrfToken   = csrfMeta ? csrfMeta.getAttribute('content') : '';
+  var toastEl     = document.getElementById('foToast');
+  var toastIc     = document.getElementById('foToastIc');
+  var toastMsg    = document.getElementById('foToastMsg');
+  var toastUndo   = document.getElementById('foToastUndo');
+  var toastTimer  = null;
+  var undoPayload = null;
+
+  var cModal = document.getElementById('cancelOrderModal');
+  var cText  = document.getElementById('cancelOrderText');
+  var cNo    = document.getElementById('cancelOrderNo');
+  var cYes   = document.getElementById('cancelOrderYes');
+  var pendingCancel = null;
+
+  function showToast(msg, isErr, undoInfo){
+    if (!toastEl || !toastMsg) return;
+    clearTimeout(toastTimer);
+    toastEl.classList.toggle('err', !!isErr);
+    if (toastIc) {
+      toastIc.className = 'fa-solid ' + (isErr ? 'fa-circle-exclamation' : 'fa-circle-check') + ' fo-toast-ic';
+    }
+    toastMsg.textContent = msg;
+    undoPayload = undoInfo || null;
+    if (toastUndo) toastUndo.hidden = !undoPayload;
+    toastEl.classList.add('show');
+    toastTimer = setTimeout(function(){
+      toastEl.classList.remove('show');
+    }, undoPayload ? 6000 : 3500);
+  }
+
+  function applyCounts(counts, revenueHtml){
+    if (counts) {
+      var map = {
+        'All': counts.all,
+        'Active': counts.active,
+        'Delivered': counts.delivered,
+        'Cancelled': counts.cancelled
+      };
+      if (counts.statuses) {
+        Object.keys(counts.statuses).forEach(function(k){ map[k] = counts.statuses[k]; });
+      }
+      [].slice.call(document.querySelectorAll('[data-status-count]')).forEach(function(el){
+        var k = el.getAttribute('data-status-count');
+        if (typeof map[k] !== 'undefined') el.textContent = map[k];
+      });
+      var footAct = document.querySelector('[data-foot="active"]');
+      var footDel = document.querySelector('[data-foot="delivered"]');
+      var footCan = document.querySelector('[data-foot="cancelled"]');
+      if (footAct) footAct.textContent = counts.active;
+      if (footDel) footDel.textContent = counts.delivered;
+      if (footCan) footCan.textContent = counts.cancelled;
+
+      var kpiAct = document.querySelector('[data-kpi="active"]');
+      var kpiDel = document.querySelector('[data-kpi="delivered"]');
+      if (kpiAct) kpiAct.textContent = counts.active;
+      if (kpiDel) kpiDel.textContent = counts.delivered + ' delivered orders';
+
+      var dot = document.querySelector('[data-dock-dot="orders"]');
+      if (dot && document.body.getAttribute('data-page') !== 'orders') {
+        dot.hidden = !(counts.active > 0);
+      }
+    }
+    if (typeof revenueHtml === 'string') {
+      var kpiRev = document.querySelector('[data-kpi="revenue"]');
+      if (kpiRev) kpiRev.innerHTML = revenueHtml;
+    }
+  }
+
+  function sendStatus(id, newStatus, code, triggerBtn, isUndo){
+    if (!id || !newStatus) return;
+    if (triggerBtn) {
+      triggerBtn.classList.add('busy');
+      var ic = triggerBtn.querySelector('i');
+      if (ic) ic.className = 'fa-solid fa-circle-notch fa-spin';
+    }
+
+    var body = new URLSearchParams();
+    body.append('csrf', csrfToken);
+    body.append('id', String(id));
+    body.append('status', newStatus);
+
+    fetch('order_status_ajax.php', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+      body: body.toString(),
+      cache: 'no-store'
+    })
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if (!d || !d.ok) {
+        showToast((d && d.msg) ? d.msg : 'Failed to update order status.', true);
+        if (triggerBtn) triggerBtn.classList.remove('busy');
+        return;
+      }
+
+      var tr = document.querySelector('tr[data-order-id="' + d.id + '"]');
+      if (tr) {
+        var keepExact = (tr.getAttribute('data-status-case') === 'exact');
+        tr.dataset.status = keepExact ? d.status : d.status.toLowerCase();
+        tr.dataset.pay    = (d.payment_status || 'Unpaid').toLowerCase();
+        if (typeof tr.dataset.textBase === 'string') {
+          tr.dataset.text = tr.dataset.textBase + ' ' + d.status.toLowerCase();
+        }
+
+        var stCell = tr.querySelector('.col-status');
+        if (stCell) stCell.innerHTML = d.status_badge_html;
+
+        var paySlot = tr.querySelector('.pay-badge-slot');
+        if (paySlot) paySlot.innerHTML = d.payment_badge_html;
+
+        var actCell = tr.querySelector('.col-action');
+        if (actCell) actCell.innerHTML = d.action_html;
+
+        // Highlight updated row
+        tr.classList.remove('fo-row-flash');
+        void tr.offsetWidth;
+        tr.classList.add('fo-row-flash');
+
+        // Soft-dim row if it no longer matches the currently selected status tab
+        var tbl = tr.closest('table');
+        var curTab = tbl ? (tbl.getAttribute('data-active-tab') || 'All') : 'All';
+        var matchesTab = true;
+        if (curTab === 'Active') {
+          matchesTab = (d.status !== 'Delivered' && d.status !== 'Cancelled');
+        } else if (curTab !== 'All') {
+          matchesTab = (d.status.toLowerCase() === curTab.toLowerCase());
+        }
+        tr.classList.toggle('fo-row-moved', !matchesTab);
+      }
+
+      applyCounts(d.counts, d.revenue_html);
+
+      var label = isUndo
+        ? (d.code + ' reverted to ' + d.status)
+        : (d.code + ' → ' + d.status);
+      if (!isUndo && d.status === 'Delivered' && d.payment_status === 'Paid') {
+        label += ' · Paid';
+      }
+
+      var undoObj = (!isUndo && d.prev_status && d.prev_status !== d.status)
+        ? { id: d.id, status: d.prev_status, code: d.code }
+        : null;
+      showToast(label, false, undoObj);
+    })
+    .catch(function(){
+      showToast('Network error while updating order status.', true);
+      if (triggerBtn) triggerBtn.classList.remove('busy');
+    });
+  }
+
+  document.addEventListener('click', function(ev){
+    var nextBtn = ev.target.closest('[data-flow-next]');
+    if (nextBtn) {
+      ev.preventDefault();
+      sendStatus(
+        nextBtn.getAttribute('data-order-id'),
+        nextBtn.getAttribute('data-flow-next'),
+        nextBtn.getAttribute('data-order-code'),
+        nextBtn,
+        false
+      );
+      return;
+    }
+
+    var prevBtn = ev.target.closest('[data-flow-prev]');
+    if (prevBtn) {
+      ev.preventDefault();
+      sendStatus(
+        prevBtn.getAttribute('data-order-id'),
+        prevBtn.getAttribute('data-flow-prev'),
+        prevBtn.getAttribute('data-order-code'),
+        prevBtn,
+        true
+      );
+      return;
+    }
+
+    var cancelBtn = ev.target.closest('[data-flow-cancel]');
+    if (cancelBtn) {
+      ev.preventDefault();
+      pendingCancel = {
+        id: cancelBtn.getAttribute('data-order-id'),
+        code: cancelBtn.getAttribute('data-order-code'),
+        btn: cancelBtn
+      };
+      if (cText) cText.textContent = 'Cancel order ' + pendingCancel.code + '? You can restore it or click Undo right after.';
+      openModal(cModal);
     }
   });
-  if(lgCancel) lgCancel.addEventListener('click', closeLogout);
-  if(lgModal) lgModal.addEventListener('click', function(ev){ if(ev.target === lgModal) closeLogout(); });
 
-  // Global Escape handler for any open modal
-  document.addEventListener('keydown', function(ev){
-    if(ev.key !== 'Escape') return;
-    [].slice.call(document.querySelectorAll('.fo-modal-bg.open')).forEach(function(m){
-      m.classList.remove('open');
-      m.setAttribute('aria-hidden', 'true');
-    });
-    document.body.classList.remove('fo-lock');
+  if (cNo) cNo.addEventListener('click', function(){ pendingCancel = null; closeModal(cModal); });
+  if (cModal) cModal.addEventListener('click', function(ev){ if (ev.target === cModal) { pendingCancel = null; closeModal(cModal); } });
+  if (cYes) cYes.addEventListener('click', function(){
+    if (!pendingCancel) return;
+    var p = pendingCancel;
+    pendingCancel = null;
+    closeModal(cModal);
+    sendStatus(p.id, 'Cancelled', p.code, p.btn, false);
+  });
+
+  if (toastUndo) toastUndo.addEventListener('click', function(){
+    if (!undoPayload) return;
+    var u = undoPayload;
+    undoPayload = null;
+    if (toastEl) toastEl.classList.remove('show');
+    sendStatus(u.id, u.status, u.code, null, true);
   });
 })();
 </script>

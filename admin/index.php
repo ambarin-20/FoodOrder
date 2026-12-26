@@ -2,9 +2,11 @@
 require __DIR__ . '/admin_lib.php';
 require_admin();
 
-$totalOrders     = (int)$pdo->query("SELECT COUNT(*) FROM orders")->fetchColumn();
-$activeOrders    = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE COALESCE(status,'Pending') NOT IN ('Delivered','Cancelled')")->fetchColumn();
-$deliveredOrders = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE status = 'Delivered'")->fetchColumn();
+$orderCounts     = admin_order_counts($pdo);
+$totalOrders     = $orderCounts['all'];
+$activeOrders    = $orderCounts['active'];
+$deliveredOrders = $orderCounts['delivered'];
+$counts          = $orderCounts['statuses'];
 
 $revenue = 0.0;
 try {
@@ -27,11 +29,6 @@ if (admin_has_table($pdo, 'food_reviews')) {
     $revCount  = (int)($rs['cnt'] ?? 0);
     $avgRating = (float)($rs['avg_r'] ?? 0);
 }
-
-$counts = [];
-try {
-    $counts = $pdo->query("SELECT COALESCE(status,'Pending') AS st, COUNT(*) FROM orders GROUP BY st")->fetchAll(PDO::FETCH_KEY_PAIR);
-} catch (Throwable $ex) {}
 
 $recent = $pdo->query("SELECT * FROM orders ORDER BY id DESC LIMIT 12")->fetchAll();
 
@@ -59,7 +56,7 @@ admin_head('Dashboard', 'index'); ?>
 <div class="fo-head-row">
   <div>
     <h1 class="fo-title">Overview</h1>
-    <p class="fo-sub">Live order pipeline, revenue, menu discounts, and customer reviews at a glance.</p>
+    <p class="fo-sub">Live order pipeline — advance any order right from the table with a single click.</p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
     <a class="fo-btn ghost sm" href="foods.php"><i class="fa-solid fa-percent"></i> Manage Discounts</a>
@@ -71,12 +68,12 @@ admin_head('Dashboard', 'index'); ?>
 <section class="fo-kpis">
   <div class="fo-kpi">
     <div class="fo-kpi-top"><span>Paid Revenue</span><span class="fo-kpi-ic"><i class="fa-solid fa-bangladeshi-taka-sign"></i></span></div>
-    <b><?= tk($revenue) ?></b>
-    <small><?= $deliveredOrders ?> delivered orders</small>
+    <b data-kpi="revenue"><?= tk($revenue) ?></b>
+    <small data-kpi="delivered"><?= $deliveredOrders ?> delivered orders</small>
   </div>
   <div class="fo-kpi">
     <div class="fo-kpi-top"><span>Active Orders</span><span class="fo-kpi-ic"><i class="fa-solid fa-motorcycle"></i></span></div>
-    <b><?= $activeOrders ?></b>
+    <b data-kpi="active"><?= $activeOrders ?></b>
     <small>Out of <?= $totalOrders ?> total orders</small>
   </div>
   <div class="fo-kpi">
@@ -86,7 +83,7 @@ admin_head('Dashboard', 'index'); ?>
   </div>
   <div class="fo-kpi">
     <div class="fo-kpi-top"><span>Customer Reviews</span><span class="fo-kpi-ic"><i class="fa-solid fa-star"></i></span></div>
-    <b><?= $revCount > 0 ? number_format($avgRating, 1) . ' ★' : '—' ?></b>
+    <b><?= $revCount > 0 ? number_format($avgRating, 1) . ' &#9733;' : '&mdash;' ?></b>
     <small><?= $revCount ?> submitted reviews</small>
   </div>
 </section>
@@ -101,17 +98,18 @@ admin_head('Dashboard', 'index'); ?>
     <?php foreach (ORDER_STATUSES as $st): $c = (int)($counts[$st] ?? 0); ?>
       <a href="orders.php?status=<?= urlencode($st) ?>" style="display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:12px;border:1px solid var(--border);background:var(--surface-2);font-size:12.5px">
         <?= status_badge($st) ?>
-        <strong style="color:var(--text)"><?= $c ?></strong>
+        <strong style="color:var(--text)" data-status-count="<?= e($st) ?>"><?= $c ?></strong>
       </a>
     <?php endforeach; ?>
   </div>
 </div>
 
-<!-- Recent Orders Table (GeoSales style) -->
+<!-- Recent Orders Table -->
 <section class="fo-controls">
   <div class="fo-segbar" id="ovTabs">
     <button type="button" class="on" data-tab="All">All</button>
     <button type="button" data-tab="Active">Active</button>
+    <button type="button" data-tab="Pending">Pending</button>
     <button type="button" data-tab="Preparing">Preparing</button>
     <button type="button" data-tab="Out for Delivery">Out for Delivery</button>
     <button type="button" data-tab="Delivered">Delivered</button>
@@ -124,7 +122,7 @@ admin_head('Dashboard', 'index'); ?>
 
 <div class="fo-panel">
   <div class="fo-table-wrap">
-    <table class="fo-table" id="ovTable">
+    <table class="fo-table" id="ovTable" data-active-tab="All">
       <thead>
         <tr>
           <th>Order ID</th>
@@ -133,7 +131,7 @@ admin_head('Dashboard', 'index'); ?>
           <th>Total</th>
           <th>Payment</th>
           <th>Status</th>
-          <th style="text-align:right">Action</th>
+          <th style="text-align:right">Quick Action</th>
         </tr>
       </thead>
       <tbody>
@@ -141,16 +139,22 @@ admin_head('Dashboard', 'index'); ?>
         <tr><td colspan="7" style="text-align:center;padding:34px;color:var(--muted)">No orders yet.</td></tr>
       <?php else: foreach ($recent as $o):
         $oid    = (int)$o['id'];
-        $status = (string)($o['status'] ?? 'Pending');
+        $status = trim((string)($o['status'] ?? 'Pending'));
+        if ($status === '') $status = 'Pending';
         $meta   = $itemMeta[$oid] ?? null;
         $qtySum = (int)($meta['qty'] ?? 0);
         $titles = trim((string)($meta['titles'] ?? ''));
         $area   = trim((string)($o['delivery_area'] ?? ''));
         $eta    = trim((string)($o['eta_minutes'] ?? ''));
         $disc   = (float)($o['discount_amount'] ?? 0);
-        $hay    = strtolower(admin_order_code($oid) . ' ' . $oid . ' ' . ($o['full_name'] ?? '') . ' ' . ($o['phone'] ?? '') . ' ' . $area . ' ' . $titles . ' ' . $status);
+        $baseTx = strtolower(admin_order_code($oid) . ' ' . $oid . ' ' . ($o['full_name'] ?? '') . ' ' . ($o['phone'] ?? '') . ' ' . $area . ' ' . $titles);
+        $hay    = $baseTx . ' ' . strtolower($status);
       ?>
-        <tr data-status="<?= e($status) ?>" data-text="<?= e($hay) ?>">
+        <tr data-order-id="<?= $oid ?>"
+            data-status-case="exact"
+            data-status="<?= e($status) ?>"
+            data-text-base="<?= e($baseTx) ?>"
+            data-text="<?= e($hay) ?>">
           <td>
             <a href="order.php?id=<?= $oid ?>" class="mono" style="font-weight:600;color:var(--text)"><?= admin_order_code($oid) ?></a>
             <div style="font-size:11px;color:var(--muted)"><?= e(!empty($o['created_at']) ? date('d M, g:i A', strtotime($o['created_at'])) : '') ?></div>
@@ -171,11 +175,11 @@ admin_head('Dashboard', 'index'); ?>
           </td>
           <td>
             <div style="font-size:11px;color:var(--muted);margin-bottom:3px"><?= e($o['payment_method'] ?? 'COD') ?></div>
-            <?= status_badge((string)($o['payment_status'] ?? 'Unpaid')) ?>
+            <span class="pay-badge-slot"><?= status_badge((string)($o['payment_status'] ?? 'Unpaid')) ?></span>
           </td>
-          <td><?= status_badge($status) ?></td>
-          <td style="text-align:right">
-            <a class="fo-btn ghost sm" href="order.php?id=<?= $oid ?>">Manage <i class="fa-solid fa-arrow-up-right-from-square" style="font-size:10px"></i></a>
+          <td class="col-status"><?= status_badge($status) ?></td>
+          <td class="col-action" style="text-align:right">
+            <?= admin_order_action_buttons($oid, $status) ?>
           </td>
         </tr>
       <?php endforeach; endif; ?>
@@ -191,16 +195,19 @@ admin_head('Dashboard', 'index'); ?>
 <script>
 (function(){
   var tab = 'All';
-  var qEl = document.getElementById('ovSearch');
+  var ovTable = document.getElementById('ovTable');
+  var qEl  = document.getElementById('ovSearch');
   var rows = [].slice.call(document.querySelectorAll('#ovTable tbody tr[data-status]'));
-  var cnt = document.getElementById('ovCount');
+  var cnt  = document.getElementById('ovCount');
 
   function apply(){
-    var q = (qEl.value || '').trim().toLowerCase(), n = 0;
+    var q = (qEl ? qEl.value : '').trim().toLowerCase(), n = 0;
+    if (ovTable) ovTable.setAttribute('data-active-tab', tab);
     rows.forEach(function(tr){
-      var st = tr.dataset.status;
-      var okTab = (tab === 'All') || (tab === 'Active' ? (st !== 'Delivered' && st !== 'Cancelled') : st === tab);
-      var okQ = !q || tr.dataset.text.indexOf(q) !== -1;
+      tr.classList.remove('fo-row-moved');
+      var st = (tr.dataset.status || '').toLowerCase();
+      var okTab = (tab === 'All') || (tab === 'Active' ? (st !== 'delivered' && st !== 'cancelled') : st === tab.toLowerCase());
+      var okQ = !q || (tr.dataset.text || '').indexOf(q) !== -1;
       var show = okTab && okQ;
       tr.style.display = show ? '' : 'none';
       if (show) n++;
