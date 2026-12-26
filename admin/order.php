@@ -3,97 +3,210 @@ require __DIR__ . '/admin_lib.php';
 require_admin();
 
 $id = (int)($_GET['id'] ?? 0);
-$st = $pdo->prepare("SELECT * FROM orders WHERE id = ?");
+$st = $pdo->prepare("SELECT * FROM orders WHERE id = ? LIMIT 1");
 $st->execute([$id]);
 $order = $st->fetch();
 
 if (!$order) {
     admin_head('Order not found', 'orders');
-    echo '<div class="card"><h2>Order not found.</h2><a class="btn" href="orders.php">Back to orders</a></div>';
+    echo '<div class="fo-panel fo-panel-pad" style="text-align:center;padding:48px 20px"><h2 style="margin:0 0 12px">Order not found</h2><a class="fo-btn primary" href="orders.php">Back to Orders</a></div>';
     admin_foot();
     exit;
 }
 
-/* ---------- change the order status ---------- */
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_check();
     $new = $_POST['status'] ?? '';
-
-    if (in_array($new, ORDER_STATUSES, true) && $new !== $order['status']) {
-        $pdo->prepare("UPDATE orders SET status = ? WHERE id = ?")->execute([$new, $id]);
-
-        if ($order['payment_method'] === 'COD') {
-            if ($new === 'Delivered') {
-                // cash was collected at the door
-                $pdo->prepare("UPDATE orders SET payment_status = 'Paid', paid_at = NOW() WHERE id = ?")->execute([$id]);
-            } elseif ($new === 'Cancelled' && $order['payment_status'] === 'Unpaid') {
-                $pdo->prepare("UPDATE orders SET payment_status = 'Cancelled' WHERE id = ?")->execute([$id]);
-            } elseif ($order['status'] === 'Delivered') {
-                // moved back from Delivered -> not paid any more
-                $pdo->prepare("UPDATE orders SET payment_status = 'Unpaid', paid_at = NULL WHERE id = ?")->execute([$id]);
-            }
-        }
-        $_SESSION['flash'] = 'Order #' . $id . ' is now: ' . $new;
+    if (admin_update_order_status($pdo, $id, $new)) {
+        $_SESSION['flash'] = 'Order ' . admin_order_code($id) . ' moved to: ' . $new;
     }
     header('Location: order.php?id=' . $id);
     exit;
 }
 
-$it = $pdo->prepare("SELECT oi.*, f.title, f.image_name FROM order_items oi
-                     LEFT JOIN foods f ON f.id = oi.food_id WHERE oi.order_id = ?");
+$it = $pdo->prepare("
+    SELECT oi.*, f.title, f.image_name
+    FROM order_items oi
+    LEFT JOIN foods f ON f.id = oi.food_id
+    WHERE oi.order_id = ?
+");
 $it->execute([$id]);
 $items = $it->fetchAll();
 
-admin_head('Order #' . $id, 'orders'); ?>
-<h1>Order #<?= (int)$order['id'] ?> <?= status_badge($order['status']) ?></h1>
+$status = (string)($order['status'] ?? 'Confirmed');
+$nextMap = [
+    'Pending'          => 'Confirmed',
+    'Confirmed'        => 'Preparing',
+    'Preparing'        => 'Ready',
+    'Ready'            => 'Out for Delivery',
+    'Out for Delivery' => 'Delivered',
+];
+$nextStatus = $nextMap[$status] ?? null;
 
-<div class="two">
-  <div class="card">
-    <h3>Customer &amp; delivery</h3>
-    <div class="kv">
-      <div><b>Name</b> <?= e($order['full_name']) ?></div>
-      <div><b>Phone</b> <?= e($order['phone']) ?></div>
-      <div><b>Email</b> <?= e($order['email']) ?></div>
-      <div><b>Address</b> <?= nl2br(e($order['address'])) ?></div>
-      <div><b>Placed on</b> <?= e($order['created_at']) ?></div>
-      <div><b>Payment method</b> <?= e($order['payment_method']) ?></div>
-      <div><b>Payment status</b> <?= status_badge($order['payment_status']) ?></div>
+$steps = [
+    'Confirmed'        => ['Confirmed', 'fa-circle-check'],
+    'Preparing'        => ['Preparing', 'fa-fire-burner'],
+    'Ready'            => ['Ready', 'fa-bag-shopping'],
+    'Out for Delivery' => ['Out for Delivery', 'fa-motorcycle'],
+    'Delivered'        => ['Delivered', 'fa-house-circle-check'],
+];
+$stepKeys = array_keys($steps);
+$curIdx   = ($status === 'Cancelled') ? -1 : (($status === 'Pending' || $status === '') ? 0 : (int)array_search($status, $stepKeys, true));
+
+$tsHistory = [
+    'Confirmed'        => $order['confirmed_at'] ?? null,
+    'Preparing'        => $order['preparing_at'] ?? null,
+    'Ready'            => $order['ready_at'] ?? null,
+    'Out for Delivery' => $order['out_for_delivery_at'] ?? null,
+    'Delivered'        => $order['delivered_at'] ?? null,
+];
+
+admin_head('Order ' . admin_order_code($id), 'orders'); ?>
+
+<div style="margin-top:16px">
+  <a href="orders.php" style="font-size:12.5px;color:var(--muted);display:inline-flex;align-items:center;gap:6px">
+    <i class="fa-solid fa-arrow-left"></i> Back to Orders
+  </a>
+</div>
+
+<div class="fo-head-row" style="margin-top:10px">
+  <div>
+    <h1 class="fo-title">
+      <span class="mono"><?= admin_order_code((int)$order['id']) ?></span>
+      <?= status_badge($status) ?>
+      <?= status_badge((string)($order['payment_status'] ?? 'Unpaid')) ?>
+    </h1>
+    <p class="fo-sub">Placed on <?= e(!empty($order['created_at']) ? date('d M Y, g:i A', strtotime($order['created_at'])) : '') ?></p>
+  </div>
+
+  <?php if ($nextStatus): ?>
+    <form method="POST" style="margin:0">
+      <?= csrf_field() ?>
+      <input type="hidden" name="status" value="<?= e($nextStatus) ?>">
+      <button type="submit" class="fo-btn primary">
+        <i class="fa-solid fa-forward-step"></i> Move to: <?= e($nextStatus) ?>
+      </button>
+    </form>
+  <?php endif; ?>
+</div>
+
+<!-- 5-Step Progress Strip -->
+<?php if ($status !== 'Cancelled'): ?>
+<div class="fo-panel fo-panel-pad" style="margin-top:18px">
+  <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px;text-align:center">
+    <?php $i = 0; foreach ($steps as $k => [$lbl, $ic]):
+      $done = $i < $curIdx;
+      $curr = $i === $curIdx;
+      $col  = $done ? 'var(--green-tx)' : ($curr ? 'var(--accent)' : 'var(--muted)');
+      $bg   = $done ? 'var(--green-bg)' : ($curr ? 'var(--accent-soft)' : 'var(--surface-2)');
+      $bd   = $done ? 'var(--green-bd)' : ($curr ? 'var(--accent-border)' : 'var(--border)');
+    ?>
+      <div style="padding:12px 6px;border-radius:12px;border:1px solid <?= $bd ?>;background:<?= $bg ?>;color:<?= $col ?>">
+        <i class="fa-solid <?= $ic ?>" style="font-size:18px;display:block;margin-bottom:5px"></i>
+        <span style="font-size:11.5px;font-weight:600;display:block"><?= e($lbl) ?></span>
+      </div>
+    <?php $i++; endforeach; ?>
+  </div>
+</div>
+<?php endif; ?>
+
+<div class="fo-two" style="margin-top:18px">
+  <div class="fo-panel fo-panel-pad" style="margin-top:0">
+    <div class="fo-panel-head"><h3>Customer &amp; Delivery</h3></div>
+    <div class="fo-kv">
+      <div><b>Name</b><span><?= e($order['full_name'] ?? '') ?></span></div>
+      <div><b>Phone</b><span class="mono"><?= e($order['phone'] ?? '') ?></span></div>
+      <div><b>Email</b><span><?= e($order['email'] ?? '') ?></span></div>
+      <?php if (!empty($order['delivery_area'])): ?>
+        <div><b>Location</b><span><?= e($order['delivery_area']) ?></span></div>
+      <?php endif; ?>
+      <?php if (!empty($order['eta_minutes'])): ?>
+        <div><b>Estimated ETA</b><span style="color:var(--accent);font-weight:600"><?= e($order['eta_minutes']) ?></span></div>
+      <?php endif; ?>
+      <div><b>Address</b><span><?= nl2br(e($order['address'] ?? '')) ?></span></div>
+      <div><b>Payment</b><span><?= e($order['payment_method'] ?? 'COD') ?> &middot; <?= status_badge((string)($order['payment_status'] ?? 'Unpaid')) ?></span></div>
     </div>
   </div>
 
-  <div class="card">
-    <h3>Update status</h3>
-    <form method="POST">
+  <div class="fo-panel fo-panel-pad" style="margin-top:0">
+    <div class="fo-panel-head"><h3>Dispatch Control</h3></div>
+    <form method="POST" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
       <?= csrf_field() ?>
-      <select name="status">
+      <select name="status" class="fo-select" style="flex:1;min-width:180px">
         <?php foreach (ORDER_STATUSES as $s): ?>
-          <option value="<?= e($s) ?>" <?= $s === $order['status'] ? 'selected' : '' ?>><?= e($s) ?></option>
+          <option value="<?= e($s) ?>" <?= $s === $status ? 'selected' : '' ?>><?= e($s) ?></option>
         <?php endforeach; ?>
       </select>
-      <button class="btn" type="submit">Save</button>
+      <button class="fo-btn primary" type="submit">Save Status</button>
     </form>
-    <p style="font-size:13px;color:#888;margin-top:14px">
-      Choosing <b>Delivered</b> on a Cash on Delivery order marks it as <b>Paid</b> automatically.
+    <p style="font-size:12px;color:var(--muted);margin:12px 0 0;line-height:1.5">
+      Setting a Cash on Delivery order to <strong>Delivered</strong> automatically marks payment as <strong>Paid</strong> and updates the customer tracker.
     </p>
+
+    <?php if (array_filter($tsHistory)): ?>
+      <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border);font-size:12px;color:var(--muted)">
+        <strong style="color:var(--text);display:block;margin-bottom:6px">Stage Timestamps</strong>
+        <?php foreach ($tsHistory as $lbl => $ts): if (!$ts) continue; ?>
+          <div style="display:flex;justify-content:space-between;padding:3px 0">
+            <span><?= e($lbl) ?></span>
+            <span class="mono"><?= e(date('d M Y, g:i A', strtotime($ts))) ?></span>
+          </div>
+        <?php endforeach; ?>
+      </div>
+    <?php endif; ?>
   </div>
 </div>
 
-<div class="card">
-  <h3>Items</h3>
-  <table>
-    <tr><th></th><th>Food</th><th>Price</th><th>Qty</th><th style="text-align:right">Total</th></tr>
-    <?php foreach ($items as $i): ?>
-      <tr>
-        <td style="width:60px"><?php if (!empty($i['image_name'])): ?><img src="../img/food/<?= e($i['image_name']) ?>" alt="" style="width:48px;height:48px;object-fit:cover;border-radius:8px"><?php endif; ?></td>
-        <td><?= e($i['title'] ?? 'Item #' . $i['food_id']) ?></td>
-        <td><?= tk($i['price']) ?></td>
-        <td><?= (int)$i['quantity'] ?></td>
-        <td style="text-align:right"><?= tk($i['total']) ?></td>
-      </tr>
-    <?php endforeach; ?>
-    <tr><td colspan="4"><b>Order total</b></td><td style="text-align:right"><b><?= tk($order['total_price']) ?></b></td></tr>
-  </table>
+<!-- Items Table -->
+<div class="fo-panel" style="margin-top:18px">
+  <div class="fo-panel-pad" style="padding-bottom:8px"><h3 style="margin:0;font-size:15.5px">Ordered Items</h3></div>
+  <div class="fo-table-wrap">
+    <table class="fo-table">
+      <thead>
+        <tr>
+          <th style="width:68px"></th>
+          <th>Dish</th>
+          <th>Unit Price</th>
+          <th>Qty</th>
+          <th style="text-align:right">Line Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        <?php foreach ($items as $it):
+          $qty  = (int)($it['quantity'] ?? $it['qty'] ?? 1);
+          $prc  = (float)($it['price'] ?? $it['unit_price'] ?? 0);
+          $line = (float)($it['total'] ?? $it['line_total'] ?? $it['subtotal'] ?? ($prc * $qty));
+          $img  = trim((string)($it['image_name'] ?? ''));
+        ?>
+          <tr>
+            <td>
+              <?php if ($img !== '' && is_file(__DIR__ . '/../img/food/' . $img)): ?>
+                <img src="../img/food/<?= e($img) ?>" alt="" style="width:46px;height:46px;border-radius:10px;object-fit:cover;display:block">
+              <?php else: ?>
+                <div style="width:46px;height:46px;border-radius:10px;background:var(--surface-2);display:flex;align-items:center;justify-content:center;font-size:20px"><?= admin_food_emoji($it['title'] ?? '') ?></div>
+              <?php endif; ?>
+            </td>
+            <td><strong style="color:var(--text)"><?= e($it['title'] ?? ('Item #' . ($it['food_id'] ?? ''))) ?></strong></td>
+            <td class="mono"><?= tk($prc) ?></td>
+            <td><?= $qty ?></td>
+            <td class="mono" style="text-align:right;font-weight:600;color:var(--text)"><?= tk($line) ?></td>
+          </tr>
+        <?php endforeach; ?>
+      </tbody>
+    </table>
+  </div>
+  <div class="fo-table-foot" style="font-size:13.5px">
+    <div>
+      <?php if (!empty($order['discount_amount']) && (float)$order['discount_amount'] > 0): ?>
+        <?php if (!empty($order['subtotal_amount'])): ?>
+          <span>Subtotal: <span class="mono"><?= tk($order['subtotal_amount']) ?></span></span>
+          <span class="fo-dot-sep"></span>
+        <?php endif; ?>
+        <span style="color:var(--green-tx);font-weight:600">Discount saved: &minus; <?= tk($order['discount_amount']) ?></span>
+      <?php endif; ?>
+    </div>
+    <strong class="mono" style="font-size:17px;color:var(--accent)">Total: <?= tk($order['total_price'] ?? 0) ?></strong>
+  </div>
 </div>
 
-<a class="btn ghost" href="orders.php">&larr; Back to orders</a>
 <?php admin_foot();
